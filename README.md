@@ -4,7 +4,17 @@
 
 Windows 10/11，只需要 Python 3.8+，不装任何第三方库。
 
-## 安装
+## 下载
+
+Windows 直接装，不用配环境：
+
+**[⬇ FeiyuAccel-1.0.0-Setup.exe](https://github.com/1600131288/FeiyuAccel/releases/download/v1.0.0/FeiyuAccel-1.0.0-Setup.exe)** — 安装包，双击 → 选目录 → 装完自动建快捷方式（64 MB，内置内核与 374 个节点）
+
+**[⬇ FeiyuAccel-1.0.0-portable.zip](https://github.com/1600131288/FeiyuAccel/releases/download/v1.0.0/FeiyuAccel-1.0.0-portable.zip)** — 绿色版，解压即用（36 MB）
+
+静默安装：`FeiyuAccel-Setup.exe --dir "D:\FeiyuAccel"`
+
+## 从源码运行
 
 ```bash
 git clone https://github.com/1600131288/FeiyuAccel.git
@@ -105,3 +115,17 @@ D:\FeiyuAccel\
 
 端口：混合代理 7890（HTTP + SOCKS5），Clash API 9199。
 测速时会临时起独立内核，占 8300+ 端口，测完自动关。
+
+## 自己打包
+
+```bash
+pip install pyinstaller pillow
+python make_icon.py                    # 生成 assets/icon.ico
+pyinstaller --noconfirm --windowed --name FeiyuAccel --icon assets/icon.ico app.py
+# 把 core/ data/nodes.json assets/ README.md 复制进 dist/FeiyuAccel/
+python pack_payload.py                 # 打 payload.zip
+pyinstaller --noconfirm --onefile --windowed --name FeiyuAccel-Setup --icon assets/icon.ico \
+    --add-data "payload.zip;." --add-data "assets/icon.ico;." --add-data "assets/icon.png;." installer.py
+```
+
+生成的 `dist_setup/FeiyuAccel-Setup.exe` 就是安装包。
