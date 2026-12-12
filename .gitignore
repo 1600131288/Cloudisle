@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+core/
+data/settings.json
+data/*.log
+data/*.db
+data/config.json
+data/tmp*
+logs/
+*.lnk
