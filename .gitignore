@@ -8,3 +8,10 @@ data/config.json
 data/tmp*
 logs/
 *.lnk
+build/
+dist/
+dist_setup/
+build_setup/
+payload.zip
+*.spec
+assets/icon.png

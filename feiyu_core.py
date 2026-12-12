@@ -22,7 +22,8 @@ import urllib.parse
 import urllib.request
 import uuid as _uuid
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.abspath(
+    sys.executable if getattr(sys, "frozen", False) else __file__))
 CORE = os.path.join(ROOT, "core", "sing-box.exe")
 DATA = os.path.join(ROOT, "data")
 LOGS = os.path.join(ROOT, "logs")
