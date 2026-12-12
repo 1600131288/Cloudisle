@@ -15,7 +15,7 @@ import time
 import tkinter as tk
 import urllib.request
 import tkinter.font as tkfont
-from tkinter import ttk, messagebox, simpledialog
+from tkinter import ttk, simpledialog
 
 HERE = os.path.dirname(os.path.abspath(
     sys.executable if getattr(sys, "frozen", False) else __file__))
@@ -26,10 +26,14 @@ try:
 except Exception:  # 托盘组件缺失时退回任务栏最小化
     Tray = None
 
-APP_VERSION = "1.0.9"
+APP_VERSION = "1.2.6"
 GITHUB_REPO = "1600131288/FeiyuAccel"
 UPDATE_API = "https://api.github.com/repos/" + GITHUB_REPO + "/releases/latest"
 UPDATE_PAGE = "https://github.com/" + GITHUB_REPO + "/releases"
+# 更新源：空串 = GitHub 直连，其余是加速镜像（前缀式拼接）
+# 实测（国内家宽）：直连 10~12s 可通；gh-proxy.com 可代理 api 与 release 文件；
+# ghfast.top 对 api 返 403、对文件 SSL 握手失败；其余候选域名连接被拒。
+MIRRORS = ["", "https://gh-proxy.com/"]
 
 
 def _ver_tuple(v):
@@ -63,16 +67,57 @@ def http_json(url, timeout=15):
             last = exc
     raise last
 
+
+def http_json_multi(path, timeout=12, mirrors=None):
+    """并发请求直连与各镜像，返回最先成功的一个 (data, 源名)。
+
+    并发而不是串行：直连单次要 10s 以上，串行会让人等两个来回。
+    mirrors 为 None 时用全局 MIRRORS（直连 + 全部镜像）。
+    """
+    bases = list(MIRRORS) if mirrors is None else list(mirrors)
+    box, lock = [], threading.Lock()
+
+    def _one(base):
+        try:
+            req = urllib.request.Request(base + path, headers={
+                "User-Agent": "FeiyuAccel/" + APP_VERSION,
+                "Accept": "application/vnd.github+json"})
+            with _opener(True).open(req, timeout=timeout) as r:
+                data = json.loads(r.read().decode("utf-8", "replace"))
+            with lock:
+                box.append((base, data))
+        except Exception:
+            pass
+
+    for base in bases:
+        threading.Thread(target=_one, args=(base,), daemon=True).start()
+    deadline = time.time() + timeout + 2
+    while time.time() < deadline and not box:
+        time.sleep(0.1)
+    if box:
+        base, data = box[0]
+        return data, (base or "GitHub 直连")
+    raise IOError("GitHub 与镜像均无法连接")
+
 # ------------------------------------------------------------------ 配色
-BG = "#0f1115"
-PANEL = "#171a21"
-PANEL2 = "#1e222b"
-ACCENT = "#4ea8ff"
-OKC = "#35d07f"
-WARNC = "#ffb64d"
-BADC = "#ff5566"
-FG = "#e6e8ee"
-DIM = "#8b93a7"
+try:
+    import ui_kit as uk
+    BG, CARD, CARD2, CARD3, BORDER = uk.BG, uk.CARD, uk.CARD2, uk.CARD3, uk.BORDER
+    ACCENT, FG, DIM = uk.ACCENT, uk.FG, uk.DIM
+    OKC, WARNC, BADC = uk.OKC, uk.WARNC, uk.BADC
+    messagebox = uk.MB
+    PANEL, PANEL2 = uk.CARD, uk.CARD2
+except Exception:
+    uk = None
+    BG = "#0b0e14"
+    PANEL = "#12161f"
+    PANEL2 = "#1a2029"
+    ACCENT = "#4d9fff"
+    OKC = "#3ddc97"
+    WARNC = "#f5b942"
+    BADC = "#f06a6a"
+    FG = "#e9edf5"
+    DIM = "#8a94a8"
 
 PRIORITY = {"vless": 0, "hysteria2": 1, "tuic": 2, "trojan": 3, "vmess": 4, "shadowsocks": 5, "socks": 8, "http": 9}
 
@@ -90,6 +135,7 @@ class App:
         # 高速节点排前面：历史实测带宽降序
         self.nodes.sort(key=lambda n: -(n.get("_speed") or 0))
         self.delays = {}
+        self._keep_sel = False
         self.speeds = {}
         self.fallback = []
         self.kernel_busy = False
@@ -112,9 +158,11 @@ class App:
         if not F.is_admin():
             self._log("提示: 当前非管理员，TUN 模式不可用（普通模式够用）")
         self.refresh_tree()
+        for _d in (80, 300, 900):
+            self.root.after(_d, lambda: uk.dark_titlebar(self.root))
+        self.root.bind("<Map>", lambda e: uk.dark_titlebar(self.root))
         self._fix_stale_proxy()
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
-        self.root.after(600, self._ensure_tray)   # 托盘图标常驻，开机就在
         self.root.after(200, self._drain)
         self.root.after(3000, self._auto_refresh_nodes)
         self.root.after(6000, lambda: threading.Thread(
@@ -163,14 +211,28 @@ class App:
                      focuscolor=BG)
         st.map("TRadiobutton", background=[("active", BG), ("focus", BG)],
                foreground=[("active", FG), ("focus", FG), ("selected", FG)])
-        st.configure("Treeview", background=PANEL, fieldbackground=PANEL, foreground=FG,
-                     rowheight=26, borderwidth=0, font=("微软雅黑", 9))
-        st.configure("Treeview.Heading", background=PANEL2, foreground=DIM,
-                     font=("微软雅黑", 9), relief="flat", padding=6)
-        st.map("Treeview.Heading", background=[("active", PANEL2)])
-        st.map("Treeview", background=[("selected", "#1d3550")], foreground=[("selected", "#dceaff")])
-        st.configure("TScrollbar", background=PANEL2, troughcolor=BG, borderwidth=0,
-                     arrowcolor=DIM)
+        st.configure("Treeview", background=CARD, fieldbackground=CARD, foreground=FG,
+                     rowheight=31, borderwidth=0, relief="flat",
+                     bordercolor=CARD, lightcolor=CARD, darkcolor=CARD,
+                     font=("微软雅黑", 9))
+        st.configure("Treeview.Heading", background=PANEL2, foreground="#9aa6bd",
+                     font=("微软雅黑", 9, "bold"), relief="flat", padding=(8, 8))
+        st.map("Treeview.Heading", background=[("active", CARD3)], foreground=[("active", FG)])
+        st.map("Treeview", background=[("selected", "#1d3550")],
+               foreground=[("selected", "#dceaff")])
+        st.configure("Vertical.TScrollbar", background=CARD3, troughcolor=CARD,
+                     bordercolor=CARD, darkcolor=CARD3, lightcolor=CARD3,
+                     arrowcolor="#5c6577", borderwidth=0, width=8,
+                     arrowsize=11, relief="flat")
+        st.map("Vertical.TScrollbar",
+               background=[("active", "#39455a"), ("pressed", "#45516a")],
+               arrowcolor=[("active", "#8a94a8")])
+        st.configure("Horizontal.TScrollbar", background=CARD3, troughcolor=CARD,
+                     bordercolor=CARD, darkcolor=CARD3, lightcolor=CARD3,
+                     arrowcolor="#5c6577", borderwidth=0, arrowsize=11, relief="flat")
+        st.configure("TEntry", fieldbackground=PANEL2, foreground=FG, insertcolor=FG,
+                     bordercolor=BORDER, lightcolor=BORDER, darkcolor=BORDER,
+                     borderwidth=1, padding=8, relief="flat")
 
     # -------------------------------------------------------------- 布局
     def _build(self):
@@ -181,13 +243,14 @@ class App:
         ttk.Label(top, text="  免费节点 · 一键连", style="Dim.TLabel").pack(side="left", pady=(6, 0))
         ttk.Label(top, text="v" + APP_VERSION, style="Dim.TLabel").pack(
             side="left", pady=(8, 0), padx=(10, 0))
-        self.lbl_state = ttk.Label(top, text="● 未连接", style="State.TLabel", foreground=DIM)
-        self.lbl_state.pack(side="right")
-        self.btn_update = ttk.Button(top, text="检查更新", command=self.on_check_update, width=11)
-        self.btn_update.pack(side="right", padx=(0, 10))
-        ttk.Button(top, text="重启", command=self.on_restart, width=6).pack(side="right", padx=(0, 6))
-        ttk.Button(top, text="⚙ 设置", command=self._open_settings, width=8).pack(
-            side="right", padx=(0, 6))
+        uk.MB.root = self.root
+        self.pill_state = uk.Pill(top, "未连接", DIM, parent_bg=BG)
+        self.pill_state.pack(side="right", padx=(10, 0))
+        self.lbl_state = self.pill_state
+        self.btn_update = uk.Btn(top, "检查更新", self.on_check_update, kind="ghost", height=30)
+        self.btn_update.pack(side="right", padx=(0, 8))
+        uk.Btn(top, "重启", self.on_restart, kind="ghost", height=30).pack(side="right", padx=(0, 4))
+        uk.Btn(top, "设置", self._open_settings, kind="ghost", height=30).pack(side="right")
 
         sub = ttk.Frame(root, padding=(18, 0, 18, 8))
         sub.pack(fill="x")
@@ -195,14 +258,13 @@ class App:
         self.ent_sub = ttk.Entry(sub, textvariable=self.var_sub)
         self.ent_sub.pack(side="left", fill="x", expand=True)
         self.ent_sub.insert(0, "")
-        ttk.Button(sub, text="导入订阅", command=self.on_import_sub).pack(side="left", padx=(8, 0))
-        ttk.Button(sub, text="粘贴节点", command=self.on_paste).pack(side="left", padx=(6, 0))
-        ttk.Button(sub, text="获取免费节点", style="Accent.TButton",
-                   command=self.on_fetch_free).pack(side="left", padx=(6, 0))
+        uk.Btn(sub, "导入订阅", self.on_import_sub, kind="secondary").pack(side="left", padx=(8, 0))
+        uk.Btn(sub, "粘贴节点", self.on_paste, kind="secondary").pack(side="left", padx=(6, 0))
+        uk.Btn(sub, "获取免费节点", self.on_fetch_free, kind="primary").pack(side="left", padx=(6, 0))
 
         mid = ttk.Frame(root, padding=(18, 0, 18, 0))
         mid.pack(fill="both", expand=True)
-        wrap = tk.Frame(mid, bg=PANEL, highlightthickness=1, highlightbackground="#232833")
+        wrap = tk.Frame(mid, bg=BORDER, highlightthickness=1, highlightbackground=BORDER)
         wrap.pack(fill="both", expand=True)
 
         cols = ("name", "proto", "server", "delay", "speed")
@@ -214,10 +276,13 @@ class App:
             self.tree.heading(c, text=t, command=lambda cc=c: self.sort_by(cc))
             self.tree.column(c, width=w, minwidth=60, stretch=(c == "name"),
                              anchor="w" if c in ("name", "server") else "center")
-        vs = ttk.Scrollbar(wrap, orient="vertical", command=self.tree.yview)
+        vs = ttk.Scrollbar(wrap, orient="vertical", command=self.tree.yview,
+                           style="Vertical.TScrollbar")
         self.tree.configure(yscrollcommand=vs.set)
         self.tree.pack(side="left", fill="both", expand=True, padx=(1, 0), pady=1)
         vs.pack(side="right", fill="y")
+        self.tree.tag_configure("even", background=CARD)
+        self.tree.tag_configure("odd", background="#0f131b")
         self.tree.tag_configure("ok", foreground=OKC)
         self.tree.tag_configure("bad", foreground="#6b5460")
         self.tree.tag_configure("cur", background="#1d3550", foreground="#dceaff")
@@ -225,45 +290,56 @@ class App:
 
         bar = ttk.Frame(root, padding=(18, 10, 18, 4))
         bar.pack(fill="x")
-        self.btn_smart = ttk.Button(bar, text="智能连接", style="Accent.TButton",
-                                    command=self.on_smart)
+        self.btn_smart = uk.Btn(bar, "智能连接", self.on_smart, kind="primary", height=34, pad=22)
         self.btn_smart.pack(side="left")
-        self.btn_conn = ttk.Button(bar, text="连接选中", command=self.on_connect)
-        self.btn_conn.pack(side="left", padx=6)
-        self.btn_disc = ttk.Button(bar, text="断开", style="Danger.TButton",
-                                   command=self.on_disconnect, state="disabled")
+        self.btn_conn = uk.Btn(bar, "连接选中", self.on_connect, kind="secondary", height=34, pad=20)
+        self.btn_conn.pack(side="left", padx=8)
+        self.btn_disc = uk.Btn(bar, "断开", self.on_disconnect, kind="danger", height=34, pad=22)
+        self.btn_disc.set_state("disabled")
         self.btn_disc.pack(side="left")
-        self.btn_test = ttk.Button(bar, text="测延迟", command=self.on_test_one)
-        self.btn_test.pack(side="left", padx=6)
-        self.btn_testall = ttk.Button(bar, text="测速前50", command=self.on_test_batch)
-        self.btn_testall.pack(side="left")
-        ttk.Button(bar, text="清空节点", command=self.on_clear).pack(side="right")
+        self.btn_test = uk.Btn(bar, "测延迟", self.on_test_one, kind="ghost", height=34, pad=16)
+        self.btn_test.pack(side="left", padx=(14, 0))
+        self.btn_testall = uk.Btn(bar, "测速前50", self.on_test_batch, kind="ghost", height=34, pad=16)
+        self.btn_testall.pack(side="left", padx=(4, 0))
+        uk.Btn(bar, "清空节点", self.on_clear, kind="ghost", height=34, pad=16).pack(side="right")
 
         opt = ttk.Frame(root, padding=(18, 2, 18, 6))
         opt.pack(fill="x")
         self.var_sysproxy = tk.BooleanVar(value=bool(self.settings.get("system_proxy", True)))
         self.var_tun = tk.BooleanVar(value=bool(self.settings.get("tun", False)))
-        ttk.Checkbutton(opt, text="系统代理（浏览器/软件走代理）",
-                        variable=self.var_sysproxy, command=self.on_toggle_proxy).pack(side="left")
-        ttk.Checkbutton(opt, text="TUN 模式 · 全机接管",
-                        variable=self.var_tun, command=self.on_toggle_tun).pack(side="left", padx=(18, 2))
-        ttk.Button(opt, text="?", width=2, command=self.on_tun_help).pack(side="left")
+        uk.Check(opt, "系统代理", self.var_sysproxy, command=self.on_toggle_proxy,
+                 parent_bg=BG).pack(side="left")
+        uk.Check(opt, "TUN 全机接管", self.var_tun, command=self.on_toggle_tun,
+                 parent_bg=BG).pack(side="left", padx=(18, 0))
+        uk.Btn(opt, "?", self.on_tun_help, kind="ghost", width=24, height=22, radius=11).pack(
+            side="left", padx=(2, 0))
         self.var_auto = tk.BooleanVar(value=F.autostart_enabled())
         self.lbl_ip = ttk.Label(opt, text="出口: -", style="Dim.TLabel")
         self.lbl_ip.pack(side="right")
 
         logwrap = tk.Frame(root, bg=BG, padx=18, pady=0)
-        logwrap.pack(fill="both", pady=(0, 6))
-        self.txt = tk.Text(logwrap, height=8, bg="#0b0d12", fg="#9aa4b8", insertbackground=FG,
-                           relief="flat", font=("Consolas", 9), wrap="word", padx=10, pady=8)
+        logwrap.pack(fill="both", pady=(0, 8))
+        logcard = tk.Frame(logwrap, bg=BORDER, padx=1, pady=1)
+        logcard.pack(fill="both", expand=True)
+        self.txt = tk.Text(logcard, height=8, bg="#0b0d12", fg="#9aa4b8", insertbackground=FG,
+                           relief="flat", font=("Consolas", 9), wrap="word", padx=10, pady=8,
+                           bd=0, highlightthickness=0, exportselection=False,
+                           selectbackground="#1d3350", selectforeground="#dceaff",
+                           inactiveselectbackground="#182a42")
         self.txt.pack(fill="both", expand=True)
-        self.txt.configure(state="disabled")
+        self.txt.configure(state="disabled", takefocus=0)
+        # 日志区只读：禁掉鼠标选中与 Ctrl+A，避免拖出一片蓝
+        for _ev in ("<Button-1>", "<Double-Button-1>", "<Triple-Button-1>",
+                    "<B1-Motion>", "<Shift-Button-1>", "<Control-Button-1>",
+                    "<Control-a>", "<Control-A>"):
+            self.txt.bind(_ev, lambda e: "break")
         self.txt.tag_configure("ok", foreground=OKC)
         self.txt.tag_configure("err", foreground=BADC)
         self.txt.tag_configure("warn", foreground=WARNC)
         self.txt.tag_configure("hl", foreground=ACCENT)
 
-        self.status = ttk.Label(root, text="就绪", style="Dim.TLabel", padding=(18, 4))
+        self.status = tk.Label(root, text="就绪", bg=BG, fg=DIM,
+                               font=("微软雅黑", 9), anchor="w", padx=18, pady=5)
         self.status.pack(fill="x", side="bottom")
 
     # -------------------------------------------------------------- 日志
@@ -281,8 +357,10 @@ class App:
                     msg, tag = payload
                     ts = time.strftime("%H:%M:%S")
                     self.txt.configure(state="normal")
+                    self.txt.tag_remove("sel", "1.0", "end")
                     self.txt.insert("end", f"[{ts}] {msg}\n", tag or ())
                     self.txt.see("end")
+                    self.txt.tag_remove("sel", "1.0", "end")
                     self.txt.configure(state="disabled")
                 elif kind == "status":
                     self.status.configure(text=payload)
@@ -333,23 +411,35 @@ class App:
         self.tree.delete(*self.tree.get_children())
         for i, n in enumerate(self.nodes):
             d = self.delays.get(i)
-            tag = ""
+            tags = ["odd" if i % 2 else "even"]
             if d:
-                tag = "ok"
+                tags.append("ok")
             elif d == 0:
-                tag = "bad"
+                tags.append("bad")
             if i == self.current_idx and self.connected:
-                tag = "cur"
+                tags.append("cur")
             self.tree.insert("", "end", iid=str(i), values=self._row_cells(i),
-                             tags=(tag,) if tag else ())
+                             tags=tuple(tags))
+        try:
+            if not self._keep_sel:
+                self.tree.selection_remove(*self.tree.selection())
+                self.tree.focus("")
+        except Exception:
+            pass
 
     def _update_row(self, idx):
         iid = str(idx)
         if not self.tree.exists(iid):
             return
         d = self.delays.get(idx)
-        tag = "ok" if d else ("bad" if d == 0 else "")
-        self.tree.item(iid, values=self._row_cells(idx), tags=(tag,) if tag else ())
+        tags = ["odd" if idx % 2 else "even"]
+        if d:
+            tags.append("ok")
+        elif d == 0:
+            tags.append("bad")
+        if idx == self.current_idx and self.connected:
+            tags.append("cur")
+        self.tree.item(iid, values=self._row_cells(idx), tags=tuple(tags))
 
     def sort_by(self, col):
         keymap = {"name": lambda i: self.nodes[i].get("_name", ""),
@@ -566,9 +656,9 @@ class App:
     def _apply_state(self, connected, text):
         self.connected = connected
         color = OKC if connected else (WARNC if text in ("连接中…",) else DIM)
-        self.lbl_state.configure(text="● " + text, foreground=color)
-        self.btn_disc.configure(state="normal" if connected else "disabled")
-        self.btn_conn.configure(state="disabled" if connected else "normal")
+        self.pill_state.set(text, color)
+        self.btn_disc.set_state("normal" if connected else "disabled")
+        self.btn_conn.set_state("disabled" if connected else "normal")
 
     def on_connect(self):
         idx = self.selected()
@@ -658,11 +748,8 @@ class App:
 
         # ---- 启动
         section("启动")
-        tk.Checkbutton(box, text="开机自动启动（登录 Windows 后自动运行）",
-                       variable=self.var_auto, bg=BG, fg=FG, selectcolor=PANEL2,
-                       activebackground=BG, activeforeground=FG,
-                       font=("微软雅黑", 10), bd=0, highlightthickness=0,
-                       cursor="hand2", anchor="w").pack(anchor="w")
+        uk.Check(box, "开机自动启动（登录 Windows 后自动运行）",
+                 self.var_auto, parent_bg=BG).pack(anchor="w")
         ttk.Label(box, text="开启后会在登录时静默缩到托盘，不弹窗口",
                   style="Dim.TLabel").pack(anchor="w", padx=(24, 0), pady=(2, 0))
 
@@ -680,29 +767,49 @@ class App:
         ]
         for val, label, tip in opts:
             row = tk.Frame(box, bg=BG)
-            row.pack(fill="x", pady=(3, 0))
-            tk.Radiobutton(row, text=label, value=val, variable=var_close,
-                           bg=BG, fg=FG, selectcolor=PANEL2,
-                           activebackground=BG, activeforeground=FG,
-                           font=("微软雅黑", 10), bd=0, highlightthickness=0,
-                           cursor="hand2", anchor="w").pack(side="left")
+            row.pack(fill="x", pady=(6, 0))
+            uk.Radio(row, label, var_close, val, parent_bg=BG).pack(side="left")
             tk.Label(row, text="   " + tip, bg=BG, fg=DIM,
-                     font=("微软雅黑", 9)).pack(side="left")
+                     font=("微软雅黑", 9)).pack(side="left", pady=(1, 0))
+
+        # ---- 更新下载
+        tk.Frame(box, bg=PANEL2, height=1).pack(fill="x", pady=16)
+        section("检查更新 / 下载")
+        cur_src = self.settings.get("update_source")
+        if cur_src not in ("auto", "direct", "mirror"):
+            cur_src = "auto"
+        var_src = tk.StringVar(value=cur_src)
+        self._var_src = var_src
+        src_opts = [
+            ("auto", "自动", "直连和镜像同时试，谁快用谁（推荐）"),
+            ("direct", "只走 GitHub 直连", "不碰第三方镜像，网络不好时可能失败"),
+            ("mirror", "只走加速镜像", "全程走镜像，不直连 GitHub"),
+        ]
+        for val, label, tip in src_opts:
+            row = tk.Frame(box, bg=BG)
+            row.pack(fill="x", pady=(6, 0))
+            uk.Radio(row, label, var_src, val, parent_bg=BG).pack(side="left")
+            tk.Label(row, text="   " + tip, bg=BG, fg=DIM,
+                     font=("微软雅黑", 9)).pack(side="left", pady=(1, 0))
 
         # ---- 底部按钮
         tk.Frame(box, bg=PANEL2, height=1).pack(fill="x", pady=16)
         btns = tk.Frame(box, bg=BG)
         btns.pack(fill="x")
-        ttk.Button(btns, text="保存", style="Accent.TButton",
-                   command=lambda: self._save_settings_win(var_close)).pack(side="right")
-        ttk.Button(btns, text="取消", command=w.destroy).pack(side="right", padx=(0, 8))
-        ttk.Button(btns, text="恢复默认", command=self._reset_settings_win).pack(side="left")
+        uk.Btn(btns, "保存", lambda: self._save_settings_win(var_close, var_src),
+               kind="primary", height=33, pad=24, parent_bg=BG).pack(side="right")
+        uk.Btn(btns, "取消", w.destroy, kind="secondary", height=33, pad=20,
+               parent_bg=BG).pack(side="right", padx=(0, 10))
+        uk.Btn(btns, "恢复默认", self._reset_settings_win, kind="ghost", height=33,
+               pad=16, parent_bg=BG).pack(side="left")
 
         w.update_idletasks()
         px = self.root.winfo_rootx() + (self.root.winfo_width() - w.winfo_width()) // 2
         py_ = self.root.winfo_rooty() + (self.root.winfo_height() - w.winfo_height()) // 3
         w.geometry(f"+{max(0, px)}+{max(0, py_)}")
         w.grab_set()
+        for _d in (60, 250):
+            w.after(_d, lambda: uk.dark_titlebar(w))
 
     def _reset_settings_win(self):
         try:
@@ -713,8 +820,12 @@ class App:
             self._var_close.set("minimize")
         except Exception:
             pass
+        try:
+            self._var_src.set("auto")
+        except Exception:
+            pass
 
-    def _save_settings_win(self, var_close):
+    def _save_settings_win(self, var_close, var_src=None):
         v = bool(self.var_auto.get())
         old_auto = F.autostart_enabled()
         if v != old_auto:
@@ -728,6 +839,15 @@ class App:
                 return
         mode = var_close.get()
         self.settings["close_action"] = mode
+        if var_src is not None:
+            src = var_src.get()
+            if src not in ("auto", "direct", "mirror"):
+                src = "auto"
+            self.settings["update_source"] = src
+            self._log("更新源：已改为「" + {
+                "auto": "自动（直连 + 镜像）",
+                "direct": "只走 GitHub 直连",
+                "mirror": "只走加速镜像"}[src] + "」", "ok")
         F.save_settings(self.settings)
         self._log("关闭行为：已改为「" +
                   {"minimize": "最小化到托盘", "quit": "直接退出"}.get(mode, "最小化到托盘") + "」", "ok")
@@ -1028,9 +1148,22 @@ class App:
         self._set_status("正在检查更新…")
         threading.Thread(target=self._check_update_worker, args=(True,), daemon=True).start()
 
+    def _update_sources(self):
+        """按设置返回本次要用的源列表：空串=GitHub 直连"""
+        mode = self.settings.get("update_source") or "auto"
+        if mode == "direct":
+            return [""]
+        mirrors = [m for m in MIRRORS if m]
+        if mode == "mirror":
+            return mirrors or [""]
+        return list(MIRRORS)
+
     def _check_update_worker(self, manual):
         try:
-            data = http_json(UPDATE_API, timeout=12)
+            data, src = http_json_multi(UPDATE_API, timeout=14,
+                                        mirrors=self._update_sources())
+            if src != "GitHub 直连":
+                self.q.put(("log", ("更新检查走镜像：" + src, "dim")))
         except Exception as e:
             if manual:
                 self.q.put(("update", ("err", str(e))))
@@ -1055,8 +1188,15 @@ class App:
             self.btn_update.configure(text="检查更新", state="normal")
             self._set_status("检查更新失败，网络不通")
             self._log("检查更新失败: " + str(payload[1]), "err")
-            messagebox.showwarning(
-                "检查更新", "连不上 GitHub。\n\n先在软件里连上节点，或者稍后再试。")
+            mode = self.settings.get("update_source") or "auto"
+            _tip = {
+                "direct": "现在设置的是「只走 GitHub 直连」。\n"
+                          "网络不好时可以到设置里改成「自动」或「只走加速镜像」。",
+                "mirror": "现在设置的是「只走加速镜像」，镜像也没连上。\n"
+                          "可以到设置里改成「自动」，让程序也试试直连。",
+            }.get(mode, "先点「智能连接」连上节点，再点检查更新。\n"
+                        "（连上节点后流量走加速器，通常就能访问 GitHub 了）")
+            messagebox.showwarning("检查更新", "连不上更新服务器。\n\n" + _tip)
             return
         if kind == "latest":
             manual = payload[1]
@@ -1122,9 +1262,11 @@ class App:
         self._log("开始下载 " + name, "hl")
         expect = int(setup.get("size") or 0)
         last_err = None
-        for use_proxy in (True, False):
+        for base in self._update_sources():
+          for use_proxy in ((True,) if base else (True, False)):
             try:
-                req = urllib.request.Request(url, headers={"User-Agent": "FeiyuAccel"})
+                url2 = base + url
+                req = urllib.request.Request(url2, headers={"User-Agent": "FeiyuAccel"})
                 with _opener(use_proxy).open(req, timeout=30) as r, open(dest, "wb") as f:
                     total = int(r.headers.get("Content-Length") or expect or 0)
                     got = 0
@@ -1141,13 +1283,13 @@ class App:
                 size = os.path.getsize(dest)
                 if size < 1024 or (expect and size < expect * 0.9):
                     raise IOError("下载不完整（%d 字节）" % size)
-                self._log("下载完成（%.1f MB）" % (size / 1048576.0), "ok")
+                self._log("下载完成（%.1f MB，源：%s）"
+                          % (size / 1048576.0, base or "GitHub 直连"), "ok")
                 self.q.put(("update", ("ready", (info, dest))))
                 return
             except Exception as e:
                 last_err = e
-                if use_proxy:
-                    self._log("走代理下载失败，改直连重试: " + str(e), "warn")
+                self._log("%s 下载失败: %s" % (base or "GitHub 直连", e), "warn")
         self.q.put(("update", ("dlerr", str(last_err))))
 
     def _apply_update(self, setup_path):
@@ -1217,7 +1359,7 @@ class App:
             self.root.withdraw()
         except Exception:
             pass
-        if self.tray is None and not self._ensure_tray():
+        if not self._ensure_tray():
             try:
                 self.root.deiconify()
                 self.root.iconify()
@@ -1228,7 +1370,12 @@ class App:
         self._log("已缩到右下角托盘，点鲸鱼图标回来，右键可以退出", "hl")
 
     def _restore_from_tray(self):
-        """从托盘点回来（图标继续留在托盘里）"""
+        """从托盘点回来，同时把托盘图标摘掉，避免任务栏和托盘各一份"""
+        try:
+            if self.tray is not None:
+                self.tray.hide()
+        except Exception:
+            pass
         try:
             self.root.deiconify()
             self.root.state("normal")
