@@ -22,7 +22,7 @@ HERE = os.path.dirname(os.path.abspath(
 sys.path.insert(0, HERE)
 import feiyu_core as F
 
-APP_VERSION = "1.0.2"
+APP_VERSION = "1.0.4"
 GITHUB_REPO = "1600131288/FeiyuAccel"
 UPDATE_API = "https://api.github.com/repos/" + GITHUB_REPO + "/releases/latest"
 UPDATE_PAGE = "https://github.com/" + GITHUB_REPO + "/releases"
@@ -439,6 +439,26 @@ class App:
             self.q.put(("btn", ("btn_smart", "normal")))
             self._set_status(f"节点库共 {len(self.nodes)} 个")
 
+            # 未连接时顺手把前面一批测活，死的标出来，省得一个个试
+            if not self.connected and len(self.nodes) > 0:
+                top_n = min(60, len(self.nodes))
+                self._log(f"自动测活前 {top_n} 个，先把真能用的挑出来…", "hl")
+                subset = self.nodes[:top_n]
+                alive = {"n": 0}
+
+                def on_res(k, d):
+                    self.q.put(("delay", (k, d or 0)))
+                    if d:
+                        alive["n"] += 1
+
+                try:
+                    F.batch_test(subset, on_result=on_res,
+                                 concurrency=8, timeout_ms=5000)
+                except Exception as e:
+                    self._log(f"自动测活出错: {e}", "err")
+                self._log(f"测活完成: {top_n} 个里 {alive['n']} 个能连", "ok")
+                self._set_status(f"节点库共 {len(self.nodes)} 个，{alive['n']} 个可用")
+
         threading.Thread(target=work, daemon=True).start()
 
     def on_clear(self):
@@ -789,21 +809,28 @@ class App:
         self.root.destroy()
 
     def _auto_refresh_nodes(self):
-        """启动时如果节点库为空或太旧，后台静默拉一次免费节点"""
-        need = False
-        if not self.nodes:
-            need = True
-            self._log("节点库是空的，自动抓取免费节点…", "warn")
-        else:
-            try:
-                age = time.time() - os.path.getmtime(F.NODES_FILE)
-                if age > 12 * 3600:
-                    need = True
-                    self._log("节点库超过 12 小时没更新，后台刷新…", "warn")
-            except Exception:
-                need = True
-        if need:
-            self.on_fetch_free()
+        """节点太少或太旧就静默抓一次；每 2 小时复查，程序开着也会持续找新节点"""
+        try:
+            if not self.connected and not self.busy:
+                need = 0
+                if not self.nodes:
+                    need = 1
+                    self._log("节点库是空的，自动抓取免费节点…", "warn")
+                elif len(self.nodes) < 500:
+                    need = 1
+                    self._log(f"库里只有 {len(self.nodes)} 个节点，自动扩充…", "warn")
+                else:
+                    try:
+                        age = time.time() - os.path.getmtime(F.NODES_FILE)
+                        if age > 4 * 3600:
+                            need = 1
+                            self._log("节点库超过 4 小时没更新，后台找新节点…", "warn")
+                    except Exception:
+                        need = 1
+                if need:
+                    self.on_fetch_free()
+        finally:
+            self.root.after(2 * 3600 * 1000, self._auto_refresh_nodes)
 
     def on_check_update(self):
         if getattr(self, "_busy_update", False):

@@ -17,3 +17,7 @@ payload.zip
 assets/icon.png
 gh_token.txt
 devcode.txt
+
+# 编译产物不入库
+FeiyuAccel.exe
+_internal/
