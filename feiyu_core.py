@@ -40,6 +40,8 @@ DEFAULT_SETTINGS = {
     "tun": False,
     "system_proxy": True,
     "current": "",
+    "close_action": "minimize",
+    "update_source": "auto",   # auto=直连+镜像并发 / direct=只直连 / mirror=只走镜像
 }
 
 CREATE_NO_WINDOW = 0x08000000
