@@ -15,3 +15,5 @@ build_setup/
 payload.zip
 *.spec
 assets/icon.png
+gh_token.txt
+devcode.txt

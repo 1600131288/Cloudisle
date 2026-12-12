@@ -7,7 +7,17 @@
     "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4=",
     "_id": "b12bc111c4",
     "_name": "新西兰+V2CROSS.COM",
-    "_speed": 0.25
+    "_speed": 0.19
+  },
+  {
+    "type": "shadowsocks",
+    "server": "202.50.253.36",
+    "server_port": 19999,
+    "method": "aes-256-gcm",
+    "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4=",
+    "_id": "d0c9248b40",
+    "_name": "新西兰+V2CROSS.COM",
+    "_speed": 0.19
   },
   {
     "type": "shadowsocks",
@@ -18,16 +28,6 @@
     "_id": "ad8eff9f9b",
     "_name": "新西兰+V2CROSS.COM",
     "_speed": 0.13
-  },
-  {
-    "type": "shadowsocks",
-    "server": "202.50.253.36",
-    "server_port": 19999,
-    "method": "aes-256-gcm",
-    "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4=",
-    "_id": "d0c9248b40",
-    "_name": "新西兰+V2CROSS.COM",
-    "_speed": 0.23
   },
   {
     "type": "shadowsocks",
@@ -203,7 +203,7 @@
     },
     "_id": "9147f2b851",
     "_name": "美国3|@ripaojiedian",
-    "_speed": 0.03
+    "_speed": 0.02
   },
   {
     "type": "vless",
@@ -232,7 +232,7 @@
     },
     "_id": "42efc95f67",
     "_name": "美国1|@ripaojiedian",
-    "_speed": 0.02
+    "_speed": 0.01
   },
   {
     "type": "vmess",
@@ -434,7 +434,8 @@
       "server_name": "hk.catxstar.com"
     },
     "_id": "602a256445",
-    "_name": "US-157.254.38.210-0247"
+    "_name": "US-157.254.38.210-0247",
+    "_speed": 0.04
   },
   {
     "type": "trojan",
