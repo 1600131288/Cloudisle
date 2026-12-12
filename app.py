@@ -20,13 +20,15 @@ from tkinter import ttk, simpledialog
 HERE = os.path.dirname(os.path.abspath(
     sys.executable if getattr(sys, "frozen", False) else __file__))
 sys.path.insert(0, HERE)
+import i18n
+from i18n import T
 import feiyu_core as F
 try:
     from tray import Tray
 except Exception:  # 托盘组件缺失时退回任务栏最小化
     Tray = None
 
-APP_VERSION = "1.2.6"
+APP_VERSION = "1.3.0"
 GITHUB_REPO = "1600131288/FeiyuAccel"
 UPDATE_API = "https://api.github.com/repos/" + GITHUB_REPO + "/releases/latest"
 UPDATE_PAGE = "https://github.com/" + GITHUB_REPO + "/releases"
@@ -106,6 +108,7 @@ try:
     ACCENT, FG, DIM = uk.ACCENT, uk.FG, uk.DIM
     OKC, WARNC, BADC = uk.OKC, uk.WARNC, uk.BADC
     messagebox = uk.MB
+
     PANEL, PANEL2 = uk.CARD, uk.CARD2
 except Exception:
     uk = None
@@ -119,6 +122,28 @@ except Exception:
     FG = "#e9edf5"
     DIM = "#8a94a8"
 
+RESTART_TIP = (
+    "关掉内核和系统代理，然后自动重新打开。当前连接会断，两秒就回来。\n\n"
+    "下面这些情况重启一下就好：\n"
+    "· 连上了但网页打不开，别的软件也没网\n"
+    "· 日志卡着不动，内核假死\n"
+    "· 节点列表显示不对、点不动\n"
+    "· 关软件时被强杀，系统代理残留导致全机断网\n"
+    "· 刚改完设置（TUN、端口），想让它立刻生效\n"
+    "· 抓完新节点，想让列表重新排一遍\n\n"
+    "现在重启？"
+)
+
+TUN_TIP = (
+    "不开 TUN：只有浏览器、下载器这类会读系统代理的软件能出去，\n"
+    "游戏、Steam、命令行、部分软件照样直连。\n\n"
+    "开了 TUN：装一张虚拟网卡，整台电脑的流量都走加速器，\n"
+    "游戏也能加速。第一次开需要管理员权限，会弹一次 UAC。\n\n"
+    "副作用：内核没跑起来的时候会短暂断网，把 TUN 关掉就恢复。\n"
+    "平时上网用不着它，打游戏卡才需要开。"
+)
+
+
 PRIORITY = {"vless": 0, "hysteria2": 1, "tuic": 2, "trojan": 3, "vmess": 4, "shadowsocks": 5, "socks": 8, "http": 9}
 
 
@@ -131,6 +156,7 @@ class App:
         self.root = root
         self.kernel = F.Kernel()
         self.settings = F.load_settings()
+        i18n.set_lang(self.settings.get("lang") or i18n.detect())
         self.nodes = F.load_nodes()
         # 高速节点排前面：历史实测带宽降序
         self.nodes.sort(key=lambda n: -(n.get("_speed") or 0))
@@ -240,7 +266,7 @@ class App:
         top = ttk.Frame(root, padding=(18, 14, 18, 6))
         top.pack(fill="x")
         ttk.Label(top, text="FeiyuAccel", style="Title.TLabel").pack(side="left")
-        ttk.Label(top, text="  免费节点 · 一键连", style="Dim.TLabel").pack(side="left", pady=(6, 0))
+        ttk.Label(top, text="   " + T("免费节点 · 一键连"), style="Dim.TLabel").pack(side="left", pady=(6, 0))
         ttk.Label(top, text="v" + APP_VERSION, style="Dim.TLabel").pack(
             side="left", pady=(8, 0), padx=(10, 0))
         uk.MB.root = self.root
@@ -273,7 +299,7 @@ class App:
                  "server": ("服务器", 320), "delay": ("延迟", 80), "speed": ("实测", 90)}
         for c in cols:
             t, w = heads[c]
-            self.tree.heading(c, text=t, command=lambda cc=c: self.sort_by(cc))
+            self.tree.heading(c, text=T(t), command=lambda cc=c: self.sort_by(cc))
             self.tree.column(c, width=w, minwidth=60, stretch=(c == "name"),
                              anchor="w" if c in ("name", "server") else "center")
         vs = ttk.Scrollbar(wrap, orient="vertical", command=self.tree.yview,
@@ -314,7 +340,7 @@ class App:
         uk.Btn(opt, "?", self.on_tun_help, kind="ghost", width=24, height=22, radius=11).pack(
             side="left", padx=(2, 0))
         self.var_auto = tk.BooleanVar(value=F.autostart_enabled())
-        self.lbl_ip = ttk.Label(opt, text="出口: -", style="Dim.TLabel")
+        self.lbl_ip = ttk.Label(opt, text=T("出口: -"), style="Dim.TLabel")
         self.lbl_ip.pack(side="right")
 
         logwrap = tk.Frame(root, bg=BG, padx=18, pady=0)
@@ -338,7 +364,7 @@ class App:
         self.txt.tag_configure("warn", foreground=WARNC)
         self.txt.tag_configure("hl", foreground=ACCENT)
 
-        self.status = tk.Label(root, text="就绪", bg=BG, fg=DIM,
+        self.status = tk.Label(root, text=T("就绪"), bg=BG, fg=DIM,
                                font=("微软雅黑", 9), anchor="w", padx=18, pady=5)
         self.status.pack(fill="x", side="bottom")
 
@@ -381,7 +407,7 @@ class App:
                 elif kind == "state":
                     self._apply_state(*payload)
                 elif kind == "ip":
-                    self.lbl_ip.configure(text=f"出口: {payload}")
+                    self.lbl_ip.configure(text=T("出口: ") + payload)
                 elif kind == "btn":
                     name, state = payload
                     getattr(self, name).configure(state=state)
@@ -498,7 +524,7 @@ class App:
 
     def on_paste(self):
         win = tk.Toplevel(self.root)
-        win.title("粘贴分享链接 / 订阅内容")
+        win.title(T("粘贴分享链接 / 订阅内容"))
         win.geometry("680x420")
         win.configure(bg=BG)
         t = tk.Text(win, bg=PANEL2, fg=FG, insertbackground=FG, relief="flat",
@@ -520,7 +546,7 @@ class App:
 
         bf = ttk.Frame(win, padding=(12, 0, 12, 12))
         bf.pack(fill="x")
-        ttk.Button(bf, text="导入", style="Accent.TButton", command=ok).pack(side="right")
+        ttk.Button(bf, text=T("导入"), style="Accent.TButton", command=ok).pack(side="right")
 
     def on_fetch_free(self):
         if self.busy:
@@ -727,7 +753,7 @@ class App:
 
         w = tk.Toplevel(self.root)
         self._settings_win = w
-        w.title("设置")
+        w.title(T("设置"))
         w.configure(bg=BG)
         w.resizable(False, False)
         w.transient(self.root)
@@ -740,6 +766,7 @@ class App:
         box.pack(fill="both", expand=True)
 
         def section(text):
+            text = T(text)
             f = tk.Frame(box, bg=BG)
             f.pack(fill="x", pady=(0, 6))
             tk.Label(f, text=text, bg=BG, fg=ACCENT,
@@ -750,7 +777,7 @@ class App:
         section("启动")
         uk.Check(box, "开机自动启动（登录 Windows 后自动运行）",
                  self.var_auto, parent_bg=BG).pack(anchor="w")
-        ttk.Label(box, text="开启后会在登录时静默缩到托盘，不弹窗口",
+        ttk.Label(box, text=T("开启后会在登录时静默缩到托盘，不弹窗口"),
                   style="Dim.TLabel").pack(anchor="w", padx=(24, 0), pady=(2, 0))
 
         # ---- 关闭行为
@@ -769,7 +796,7 @@ class App:
             row = tk.Frame(box, bg=BG)
             row.pack(fill="x", pady=(6, 0))
             uk.Radio(row, label, var_close, val, parent_bg=BG).pack(side="left")
-            tk.Label(row, text="   " + tip, bg=BG, fg=DIM,
+            tk.Label(row, text="   " + T(tip), bg=BG, fg=DIM,
                      font=("微软雅黑", 9)).pack(side="left", pady=(1, 0))
 
         # ---- 更新下载
@@ -789,14 +816,28 @@ class App:
             row = tk.Frame(box, bg=BG)
             row.pack(fill="x", pady=(6, 0))
             uk.Radio(row, label, var_src, val, parent_bg=BG).pack(side="left")
-            tk.Label(row, text="   " + tip, bg=BG, fg=DIM,
+            tk.Label(row, text="   " + T(tip), bg=BG, fg=DIM,
                      font=("微软雅黑", 9)).pack(side="left", pady=(1, 0))
+
+        # ---- 界面语言
+        tk.Frame(box, bg=PANEL2, height=1).pack(fill="x", pady=16)
+        section("界面语言")
+        cur_lang = self.settings.get("lang") or i18n.detect()
+        var_lang = tk.StringVar(value=cur_lang)
+        self._var_lang = var_lang
+        lrow = tk.Frame(box, bg=BG)
+        lrow.pack(fill="x", pady=(6, 0))
+        for code in i18n.ORDER:
+            uk.Radio(lrow, i18n.LANG_NAMES[code], var_lang, code,
+                     parent_bg=BG).pack(side="left", padx=(0, 18))
+        tk.Label(box, text=T("改完重启程序生效"), bg=BG, fg=DIM,
+                 font=("微软雅黑", 9)).pack(anchor="w", padx=(24, 0), pady=(4, 0))
 
         # ---- 底部按钮
         tk.Frame(box, bg=PANEL2, height=1).pack(fill="x", pady=16)
         btns = tk.Frame(box, bg=BG)
         btns.pack(fill="x")
-        uk.Btn(btns, "保存", lambda: self._save_settings_win(var_close, var_src),
+        uk.Btn(btns, "保存", lambda: self._save_settings_win(var_close, var_src, var_lang),
                kind="primary", height=33, pad=24, parent_bg=BG).pack(side="right")
         uk.Btn(btns, "取消", w.destroy, kind="secondary", height=33, pad=20,
                parent_bg=BG).pack(side="right", padx=(0, 10))
@@ -825,7 +866,7 @@ class App:
         except Exception:
             pass
 
-    def _save_settings_win(self, var_close, var_src=None):
+    def _save_settings_win(self, var_close, var_src=None, var_lang=None):
         v = bool(self.var_auto.get())
         old_auto = F.autostart_enabled()
         if v != old_auto:
@@ -848,6 +889,11 @@ class App:
                 "auto": "自动（直连 + 镜像）",
                 "direct": "只走 GitHub 直连",
                 "mirror": "只走加速镜像"}[src] + "」", "ok")
+        if var_lang is not None:
+            lg = var_lang.get()
+            if lg in i18n.LANG_NAMES:
+                self.settings["lang"] = lg
+                self._log("界面语言：" + i18n.LANG_NAMES[lg] + "（重启后生效）", "ok")
         F.save_settings(self.settings)
         self._log("关闭行为：已改为「" +
                   {"minimize": "最小化到托盘", "quit": "直接退出"}.get(mode, "最小化到托盘") + "」", "ok")
@@ -858,14 +904,7 @@ class App:
         self._set_status("设置已保存")
 
     def on_tun_help(self):
-        messagebox.showinfo(
-            "TUN 模式是什么",
-            "不开 TUN：只有浏览器、下载器这类会读系统代理的软件能出去，\n"
-            "游戏、Steam、命令行、部分软件照样直连。\n\n"
-            "开了 TUN：装一张虚拟网卡，整台电脑的流量都走加速器，\n"
-            "游戏也能加速。第一次开需要管理员权限，会弹一次 UAC。\n\n"
-            "副作用：内核没跑起来的时候会短暂断网，把 TUN 关掉就恢复。\n"
-            "平时上网用不着它，打游戏卡才需要开。")
+        messagebox.showinfo(T("TUN 模式是什么"), T(TUN_TIP))
 
     def on_toggle_tun(self):
         v = bool(self.var_tun.get())
@@ -1092,17 +1131,7 @@ class App:
         return [sys.executable, os.path.join(HERE, "app.py")]
 
     def on_restart(self):
-        if not messagebox.askyesno(
-                "重启程序",
-                "关掉内核和系统代理，然后自动重新打开。当前连接会断，两秒就回来。\n\n"
-                "下面这些情况重启一下就好：\n"
-                "· 连上了但网页打不开，别的软件也没网\n"
-                "· 日志卡着不动，内核假死\n"
-                "· 节点列表显示不对、点不动\n"
-                "· 关软件时被强杀，系统代理残留导致全机断网\n"
-                "· 刚改完设置（TUN、端口），想让它立刻生效\n"
-                "· 抓完新节点，想让列表重新排一遍\n\n"
-                "现在重启？"):
+        if not messagebox.askyesno(T("重启程序"), T(RESTART_TIP)):
             return
         self._log("正在重启程序…", "hl")
         self._set_status("正在重启…")
@@ -1144,7 +1173,7 @@ class App:
         if getattr(self, "_busy_update", False):
             return
         self._busy_update = True
-        self.btn_update.configure(text="检查中…", state="disabled")
+        self.btn_update.configure(text=T("检查中…"), state="disabled")
         self._set_status("正在检查更新…")
         threading.Thread(target=self._check_update_worker, args=(True,), daemon=True).start()
 
@@ -1185,7 +1214,7 @@ class App:
         kind = payload[0]
         if kind == "err":
             self._busy_update = False
-            self.btn_update.configure(text="检查更新", state="normal")
+            self.btn_update.configure(text=T("检查更新"), state="normal")
             self._set_status("检查更新失败，网络不通")
             self._log("检查更新失败: " + str(payload[1]), "err")
             mode = self.settings.get("update_source") or "auto"
@@ -1196,12 +1225,12 @@ class App:
                           "可以到设置里改成「自动」，让程序也试试直连。",
             }.get(mode, "先点「智能连接」连上节点，再点检查更新。\n"
                         "（连上节点后流量走加速器，通常就能访问 GitHub 了）")
-            messagebox.showwarning("检查更新", "连不上更新服务器。\n\n" + _tip)
+            messagebox.showwarning("检查更新", T("连不上更新服务器。") + "\n\n" + T(_tip))
             return
         if kind == "latest":
             manual = payload[1]
             self._busy_update = False
-            self.btn_update.configure(text="检查更新", state="normal")
+            self.btn_update.configure(text=T("检查更新"), state="normal")
             self._set_status("已是最新版本 v" + APP_VERSION)
             if manual:
                 self._log("已是最新版本 v" + APP_VERSION, "ok")
@@ -1210,7 +1239,7 @@ class App:
         if kind == "new":
             info = payload[1]
             self._busy_update = False
-            self.btn_update.configure(text="更新到 v" + info["tag"], state="normal")
+            self.btn_update.configure(text=T("更新到 v") + info["tag"], state="normal")
             self._set_status("发现新版本 v" + info["tag"])
             self._log("发现新版本 v" + info["tag"] + "（当前 v" + APP_VERSION + "）", "hl")
             if info.get("manual"):
@@ -1222,7 +1251,7 @@ class App:
             return
         if kind == "dlerr":
             self._busy_update = False
-            self.btn_update.configure(text="检查更新", state="normal")
+            self.btn_update.configure(text=T("检查更新"), state="normal")
             self._set_status("下载失败")
             self._log("下载失败: " + str(payload[1]), "err")
             messagebox.showerror("下载失败", str(payload[1]))
@@ -1233,7 +1262,7 @@ class App:
             if not messagebox.askyesno(
                     "安装更新",
                     "安装包下载完成。\n\n点「是」后程序关闭并自动安装，装完自动打开新版本。"):
-                self.btn_update.configure(text="更新到 v" + info["tag"], state="normal")
+                self.btn_update.configure(text=T("更新到 v") + info["tag"], state="normal")
                 self._set_status("已取消安装")
                 return
             self._apply_update(dest)
@@ -1250,7 +1279,7 @@ class App:
                 self._log("打开下载页失败: " + str(e), "err")
             return
         self._busy_update = True
-        self.btn_update.configure(text="下载中…", state="disabled")
+        self.btn_update.configure(text=T("下载中…"), state="disabled")
         threading.Thread(target=self._download_update, args=(info,), daemon=True).start()
 
     def _download_update(self, info):

@@ -5,6 +5,8 @@ Tk 原生控件在 Windows 上是方角灰底，做不出质感。
 这里用 Canvas 自绘，代价小、可控。
 """
 import tkinter as tk
+import i18n
+from i18n import T
 import tkinter.font as tkfont
 
 try:
@@ -81,6 +83,7 @@ class Btn(tk.Canvas):
     def __init__(self, master, text="", command=None, kind="ghost",
                  width=None, height=32, font=None, radius=8, pad=18,
                  bg=None, parent_bg=None):
+        text = T(text)
         parent_bg = parent_bg or (master.cget("bg") if "bg" in master.keys() else BG)
         self._font = font or ("微软雅黑", 9)
         fnt = tkfont.Font(family=self._font[0], size=self._font[1],
@@ -225,6 +228,7 @@ class Pill(tk.Canvas):
 
     def __init__(self, master, text="未连接", color=DIM, width=None, height=26,
                  parent_bg=None):
+        text = T(text)
         parent_bg = parent_bg or (master.cget("bg") if "bg" in master.keys() else BG)
         fnt = tkfont.Font(family="微软雅黑", size=9)
         w = width or (fnt.measure(text) + 42)
@@ -399,30 +403,30 @@ class _MsgBox:
         return self.root
 
     def showinfo(self, title, message, **kw):
-        DarkDialog.run(self._r(), title or "提示", message, "info")
+        DarkDialog.run(self._r(), T(title or "提示"), T(message), "info")
         return "ok"
 
     def showwarning(self, title, message, **kw):
-        DarkDialog.run(self._r(), title or "提示", message, "warn")
+        DarkDialog.run(self._r(), T(title or "提示"), T(message), "warn")
         return "ok"
 
     def showerror(self, title, message, **kw):
-        DarkDialog.run(self._r(), title or "错误", message, "error")
+        DarkDialog.run(self._r(), T(title or "错误"), T(message), "error")
         return "ok"
 
     def askyesno(self, title, message, **kw):
-        r = DarkDialog.run(self._r(), title or "确认", message, "ask",
-                           (("取消", False), ("确定", True)))
+        r = DarkDialog.run(self._r(), T(title or "确认"), T(message), "ask",
+                           ((T("取消"), False), (T("确定"), True)))
         return bool(r)
 
     def askokcancel(self, title, message, **kw):
-        r = DarkDialog.run(self._r(), title or "确认", message, "ask",
-                           (("取消", False), ("确定", True)))
+        r = DarkDialog.run(self._r(), T(title or "确认"), T(message), "ask",
+                           ((T("取消"), False), (T("确定"), True)))
         return bool(r)
 
     def askquestion(self, title, message, **kw):
-        r = DarkDialog.run(self._r(), title or "确认", message, "ask",
-                           (("否", False), ("是", True)))
+        r = DarkDialog.run(self._r(), T(title or "确认"), T(message), "ask",
+                           ((T("否"), False), (T("是"), True)))
         return "yes" if r else "no"
 
 
@@ -472,6 +476,7 @@ class Check(tk.Frame):
 
     def __init__(self, master, text, variable, command=None, parent_bg=CARD,
                  width=None):
+        text = T(text)
         super().__init__(master, bg=parent_bg)
         self.v = variable
         self._cmd = command
@@ -518,6 +523,7 @@ class Radio(tk.Frame):
     """深色单选：圆环 + 内点"""
 
     def __init__(self, master, text, variable, value, command=None, parent_bg=CARD):
+        text = T(text)
         super().__init__(master, bg=parent_bg)
         self.v = variable
         self.value = value

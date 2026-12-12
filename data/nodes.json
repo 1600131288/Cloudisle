@@ -1,13 +1,23 @@
 [
   {
     "type": "shadowsocks",
-    "server": "202.50.253.36",
+    "server": "202.50.253.81",
     "server_port": 19999,
     "method": "aes-256-gcm",
     "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4=",
-    "_id": "d0c9248b40",
+    "_id": "ad8eff9f9b",
     "_name": "新西兰+V2CROSS.COM",
-    "_speed": 0.11
+    "_speed": 0.13
+  },
+  {
+    "type": "shadowsocks",
+    "server": "202.50.253.81",
+    "server_port": 19999,
+    "method": "aes-256-gcm",
+    "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4=",
+    "_id": "ad8eff9f9b",
+    "_name": "新西兰+V2CROSS.COM",
+    "_speed": 0.13
   },
   {
     "type": "shadowsocks",
@@ -17,27 +27,7 @@
     "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4=",
     "_id": "b12bc111c4",
     "_name": "新西兰+V2CROSS.COM",
-    "_speed": 0.15
-  },
-  {
-    "type": "shadowsocks",
-    "server": "202.50.253.81",
-    "server_port": 19999,
-    "method": "aes-256-gcm",
-    "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4=",
-    "_id": "ad8eff9f9b",
-    "_name": "新西兰+V2CROSS.COM",
-    "_speed": 0.13
-  },
-  {
-    "type": "shadowsocks",
-    "server": "202.50.253.81",
-    "server_port": 19999,
-    "method": "aes-256-gcm",
-    "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4=",
-    "_id": "ad8eff9f9b",
-    "_name": "新西兰+V2CROSS.COM",
-    "_speed": 0.13
+    "_speed": 0.12
   },
   {
     "type": "shadowsocks",
@@ -58,6 +48,16 @@
     "_id": "c754564e2d",
     "_name": "🇮🇹 意大利 | ITA",
     "_speed": 0.12
+  },
+  {
+    "type": "shadowsocks",
+    "server": "202.50.253.36",
+    "server_port": 19999,
+    "method": "aes-256-gcm",
+    "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4=",
+    "_id": "d0c9248b40",
+    "_name": "新西兰+V2CROSS.COM",
+    "_speed": 0.11
   },
   {
     "type": "shadowsocks",
@@ -88,6 +88,35 @@
     "_id": "8f2ad6668e",
     "_name": "🇮🇹 意大利 | ITA",
     "_speed": 0.06
+  },
+  {
+    "type": "vless",
+    "server": "139.162.91.182",
+    "server_port": 443,
+    "uuid": "b4ec7f6b-b41e-4018-9f76-19204e138db9",
+    "tls": {
+      "enabled": true,
+      "server_name": "itunes.apple.com",
+      "utls": {
+        "enabled": true,
+        "fingerprint": "chrome"
+      },
+      "reality": {
+        "enabled": true,
+        "public_key": "k0o_QkU2gSE5m1a6tWbkkZ-Z28GTj30UHW8cHWCulzU",
+        "short_id": "db1a5f5e"
+      }
+    },
+    "transport": {
+      "type": "ws",
+      "path": "/ws",
+      "headers": {
+        "Host": "itunes.apple.com"
+      }
+    },
+    "_id": "80f08ded11",
+    "_name": "日本3|@ripaojiedian",
+    "_speed": 0.04
   },
   {
     "type": "vless",
@@ -132,33 +161,21 @@
     "_speed": 0.04
   },
   {
-    "type": "vless",
-    "server": "139.162.91.182",
-    "server_port": 443,
-    "uuid": "b4ec7f6b-b41e-4018-9f76-19204e138db9",
-    "tls": {
-      "enabled": true,
-      "server_name": "itunes.apple.com",
-      "utls": {
-        "enabled": true,
-        "fingerprint": "chrome"
-      },
-      "reality": {
-        "enabled": true,
-        "public_key": "k0o_QkU2gSE5m1a6tWbkkZ-Z28GTj30UHW8cHWCulzU",
-        "short_id": "db1a5f5e"
-      }
-    },
+    "type": "vmess",
+    "server": "172.245.106.236",
+    "server_port": 23567,
+    "uuid": "94b804fa-f7f0-4105-9544-ec667c876bee",
+    "security": "auto",
+    "alter_id": 0,
     "transport": {
-      "type": "ws",
-      "path": "/ws",
-      "headers": {
-        "Host": "itunes.apple.com"
-      }
+      "type": "http",
+      "host": [
+        "down-cdn.dingtalk.com"
+      ],
+      "path": "/x"
     },
-    "_id": "80f08ded11",
-    "_name": "日本3|@ripaojiedian",
-    "_speed": 0.04
+    "_name": "🇺🇸 美国 | USA",
+    "_speed": 0.02
   },
   {
     "type": "vless",
@@ -187,7 +204,7 @@
     },
     "_id": "c8797e28f0",
     "_name": "美国2|@ripaojiedian",
-    "_speed": 0.02
+    "_speed": 0.01
   },
   {
     "type": "vless",
@@ -217,23 +234,6 @@
     "_id": "9147f2b851",
     "_name": "美国3|@ripaojiedian",
     "_speed": 0.01
-  },
-  {
-    "type": "vmess",
-    "server": "172.245.106.236",
-    "server_port": 23567,
-    "uuid": "94b804fa-f7f0-4105-9544-ec667c876bee",
-    "security": "auto",
-    "alter_id": 0,
-    "transport": {
-      "type": "http",
-      "host": [
-        "down-cdn.dingtalk.com"
-      ],
-      "path": "/x"
-    },
-    "_name": "🇺🇸 美国 | USA",
-    "_speed": 0.02
   },
   {
     "type": "vless",
