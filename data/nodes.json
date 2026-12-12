@@ -1,13 +1,23 @@
 [
   {
     "type": "shadowsocks",
+    "server": "202.50.253.18",
+    "server_port": 19999,
+    "method": "aes-256-gcm",
+    "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4=",
+    "_id": "b12bc111c4",
+    "_name": "新西兰+V2CROSS.COM",
+    "_speed": 0.25
+  },
+  {
+    "type": "shadowsocks",
     "server": "202.50.253.81",
     "server_port": 19999,
     "method": "aes-256-gcm",
     "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4=",
     "_id": "ad8eff9f9b",
     "_name": "新西兰+V2CROSS.COM",
-    "_speed": 0.36
+    "_speed": 0.13
   },
   {
     "type": "shadowsocks",
@@ -17,47 +27,7 @@
     "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4=",
     "_id": "d0c9248b40",
     "_name": "新西兰+V2CROSS.COM",
-    "_speed": 0.26
-  },
-  {
-    "type": "shadowsocks",
-    "server": "202.50.253.99",
-    "server_port": 19999,
-    "method": "aes-256-gcm",
-    "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4=",
-    "_id": "62173e5342",
-    "_name": "🇮🇹 意大利 | ITA",
     "_speed": 0.23
-  },
-  {
-    "type": "shadowsocks",
-    "server": "202.50.253.18",
-    "server_port": 19999,
-    "method": "aes-256-gcm",
-    "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4=",
-    "_id": "b12bc111c4",
-    "_name": "新西兰+V2CROSS.COM",
-    "_speed": 0.19
-  },
-  {
-    "type": "shadowsocks",
-    "server": "202.50.253.72",
-    "server_port": 19999,
-    "method": "aes-256-gcm",
-    "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4=",
-    "_id": "c754564e2d",
-    "_name": "🇮🇹 意大利 | ITA",
-    "_speed": 0.2
-  },
-  {
-    "type": "shadowsocks",
-    "server": "202.50.253.63",
-    "server_port": 19999,
-    "method": "aes-256-gcm",
-    "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4=",
-    "_id": "e6d73a95c5",
-    "_name": "新西兰+V2CROSS.COM",
-    "_speed": 0.19
   },
   {
     "type": "shadowsocks",
@@ -67,7 +37,37 @@
     "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4=",
     "_id": "ad8eff9f9b",
     "_name": "新西兰+V2CROSS.COM",
-    "_speed": 0.17
+    "_speed": 0.13
+  },
+  {
+    "type": "shadowsocks",
+    "server": "202.50.253.63",
+    "server_port": 19999,
+    "method": "aes-256-gcm",
+    "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4=",
+    "_id": "e6d73a95c5",
+    "_name": "新西兰+V2CROSS.COM",
+    "_speed": 0.12
+  },
+  {
+    "type": "shadowsocks",
+    "server": "202.50.253.72",
+    "server_port": 19999,
+    "method": "aes-256-gcm",
+    "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4=",
+    "_id": "c754564e2d",
+    "_name": "🇮🇹 意大利 | ITA",
+    "_speed": 0.12
+  },
+  {
+    "type": "shadowsocks",
+    "server": "202.50.253.99",
+    "server_port": 19999,
+    "method": "aes-256-gcm",
+    "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4=",
+    "_id": "62173e5342",
+    "_name": "🇮🇹 意大利 | ITA",
+    "_speed": 0.11
   },
   {
     "type": "shadowsocks",
@@ -77,7 +77,7 @@
     "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4=",
     "_id": "c8f83313c9",
     "_name": "🇮🇹 意大利 | ITA",
-    "_speed": 0.17
+    "_speed": 0.11
   },
   {
     "type": "vless",
@@ -106,7 +106,7 @@
     },
     "_id": "80f08ded11",
     "_name": "日本3|@ripaojiedian",
-    "_speed": 0.07
+    "_speed": 0.06
   },
   {
     "type": "shadowsocks",
@@ -174,7 +174,7 @@
     },
     "_id": "c8797e28f0",
     "_name": "美国2|@ripaojiedian",
-    "_speed": 0.04
+    "_speed": 0.03
   },
   {
     "type": "vless",

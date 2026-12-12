@@ -16,7 +16,7 @@ import zipfile
 
 APP = "FeiyuAccel"
 APP_CN = "FeiyuAccel 免费节点加速器"
-VER = "1.0.0"
+VER = "1.0.2"
 PUB = "FeiyuAccel"
 UNKEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\FeiyuAccel"
 
@@ -27,6 +27,15 @@ MUTED = "#8fa6bf"
 ACC = "#3b9dff"
 ACC2 = "#7dd3fc"
 LINE = "#243247"
+
+
+def log(msg):
+    try:
+        with open(os.path.join(os.environ.get("TEMP", "."), "feiyu_setup.log"),
+                  "a", encoding="utf-8") as f:
+            f.write("%s %s\n" % (time.strftime("%H:%M:%S"), msg))
+    except Exception:
+        pass
 
 
 def res(name):
@@ -228,7 +237,18 @@ def run_installer(initial=None, auto=False):
                     pass
                 os.makedirs(target, exist_ok=True)
                 for i, it in enumerate(items, 1):
-                    z.extract(it, target)
+                    tpath = os.path.join(target, it.filename.replace("/", os.sep))
+                    if (it.filename.startswith("core/") and os.path.isfile(tpath)
+                            and os.path.getsize(tpath) == it.file_size):
+                        continue  # 内核没变，跳过，省时间
+                    for _try in range(10):
+                        try:
+                            z.extract(it, target)
+                            break
+                        except PermissionError:
+                            time.sleep(0.7)
+                    else:
+                        raise PermissionError("文件被占用: " + it.filename)
                     if i % 12 == 0 or i == total:
                         pct = i / total * 80
                         nm = it.filename.split("/")[-1][:28]
@@ -279,10 +299,13 @@ def run_installer(initial=None, auto=False):
 
             def fin():
                 bar.configure(value=100)
-                status.configure(text="安装完成", fg="#7bd88f")
-                btn.configure(text="完成", command=finish, bg="#7bd88f")
+                status.configure(text="安装完成，点右上角关闭或点下面的按钮", fg="#7bd88f")
+                btn.configure(state="normal", text="完成", command=finish, bg="#7bd88f")
                 cancel.configure(text="打开目录", command=lambda: os.startfile(target))
                 state["done"] = True
+                log("install done: " + target)
+                if "--auto-finish" in sys.argv:
+                    root.after(600, finish)
             ui(fin)
         except Exception as e:
             msg = str(e)
@@ -291,13 +314,33 @@ def run_installer(initial=None, auto=False):
             state["running"] = False
 
     def finish():
-        target = pathv.get().strip()
-        root.destroy()
-        if o2.get():
+        log("finish clicked")
+        try:
+            target = pathv.get().strip()
+        except Exception:
+            target = ""
+        try:
+            run_now = bool(o2.get())
+        except Exception:
+            run_now = False
+        try:
+            root.quit()
+        except Exception:
+            pass
+        try:
+            root.destroy()
+        except Exception:
+            pass
+        exe = os.path.join(target, APP + ".exe")
+        log("finish destroy ok, run_now=%s exe=%s" % (run_now, exe))
+        if run_now and os.path.exists(exe):
             try:
-                os.startfile(os.path.join(target, APP + ".exe"))
-            except Exception:
-                pass
+                subprocess.Popen([exe], cwd=target, close_fds=True,
+                                 creationflags=0x00000008 | 0x08000000)
+                log("launched")
+            except Exception as e:
+                log("launch failed: %s" % e)
+        log("finish exit")
 
     def start():
         if state["running"]:
@@ -328,8 +371,30 @@ def run_installer(initial=None, auto=False):
     root.mainloop()
 
 
+def wait_pid_exit(pid, timeout=30):
+    """等旧版进程退出，避免覆盖正在运行的 exe"""
+    try:
+        k32 = ctypes.windll.kernel32
+        h = k32.OpenProcess(0x00100000, False, int(pid))  # SYNCHRONIZE
+        if h:
+            k32.WaitForSingleObject(h, int(timeout * 1000))
+            k32.CloseHandle(h)
+            return True
+    except Exception:
+        pass
+    return False
+
+
 def main():
     argv = sys.argv[1:]
+    if "--wait-pid" in argv:
+        i = argv.index("--wait-pid")
+        try:
+            old_pid = int(argv[i + 1])
+        except Exception:
+            old_pid = 0
+        if old_pid:
+            wait_pid_exit(old_pid, 30)
     if "--uninstall" in argv:
         do_uninstall()
         return
