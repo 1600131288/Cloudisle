@@ -15,7 +15,8 @@ import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import ttk, messagebox, simpledialog
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.abspath(
+    sys.executable if getattr(sys, "frozen", False) else __file__))
 sys.path.insert(0, HERE)
 import feiyu_core as F
 
@@ -535,9 +536,11 @@ class App:
 
     def _relaunch_admin(self):
         try:
-            script = os.path.abspath(__file__)
-            params = f'"{script}"'
-            ctypes.windll.shell32.ShellExecuteW(None, "runas", sys.executable, params, HERE, 1)
+            if getattr(sys, "frozen", False):
+                exe, params = os.path.abspath(sys.executable), ""
+            else:
+                exe, params = sys.executable, f'"{os.path.abspath(__file__)}"'
+            ctypes.windll.shell32.ShellExecuteW(None, "runas", exe, params, HERE, 1)
             self.root.after(500, self.root.destroy)
         except Exception as e:
             self._log(f"提权失败: {e}", "err")
@@ -716,11 +719,14 @@ class App:
 
 def main():
     if not os.path.exists(F.CORE):
-        ctypes.windll.user32.MessageBoxW(0, "找不到 core\\sing-box.exe，内核没装好。", "FeiyuAccel", 0x10)
+        ctypes.windll.user32.MessageBoxW(0, "找不到 core\\sing-box.exe。\n\n请运行 setup_core.py 自动下载内核，\n或手动把 sing-box.exe 放进 core 目录。", "FeiyuAccel", 0x10)
         return
     root = tk.Tk()
     try:
-        root.iconbitmap(default=os.path.join(HERE, "core", "sing-box.exe"))
+        ico = os.path.join(HERE, "assets", "icon.ico")
+        if not os.path.exists(ico):
+            ico = os.path.join(HERE, "core", "sing-box.exe")
+        root.iconbitmap(default=ico)
     except Exception:
         pass
     app = App(root)
