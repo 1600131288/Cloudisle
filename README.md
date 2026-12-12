@@ -2,8 +2,26 @@
 
 免费节点一键连，本机客户端 + sing-box 内核，不依赖任何商业机场。
 
-- 打开方式：双击桌面「FeiyuAccel」，或 D:\FeiyuAccel\start.bat
-- 全局模式：双击「管理员运行.bat」，勾上 TUN 模式（游戏、UWP 应用走代理）
+Windows 10/11，只需要 Python 3.8+，不装任何第三方库。
+
+## 安装
+
+```bash
+git clone https://github.com/1600131288/FeiyuAccel.git
+cd FeiyuAccel
+python setup_core.py     # 下载 sing-box 内核到 core\sing-box.exe（约 80MB）
+```
+
+仓库里不带内核二进制，`setup_core.py` 会从 sing-box 官方 release 下载并自检。
+下载慢可以挂个代理再跑，或者手动下
+`sing-box-1.14.9-windows-amd64.zip` 解压后把 `sing-box.exe` 放进 `core\`。
+
+然后双击 `start.bat`。
+
+## 用法
+
+- 打开方式：双击 `start.bat`
+- 全局模式：右键 `管理员运行.bat` → 以管理员身份运行，勾上 TUN 模式（游戏、UWP 应用走代理）
 - 关掉窗口会自动撤销系统代理、杀掉内核，不会留下断网残留
 
 ---
