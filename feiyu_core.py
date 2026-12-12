@@ -1043,3 +1043,31 @@ def test_speed(nodes, seconds=4, threads=2, concurrency=3, on_result=None):
             os.remove(path)
         except Exception:
             pass
+
+
+# ---------------------------------------------------------------- 开机自启
+_RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+
+
+def autostart_enabled(app_name="FeiyuAccel"):
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _RUN_KEY) as k:
+            v, _ = winreg.QueryValueEx(k, app_name)
+            return bool(str(v).strip())
+    except Exception:
+        return False
+
+
+def set_autostart(enable, cmd="", app_name="FeiyuAccel"):
+    """写/删 HKCU Run 项，不需要管理员权限"""
+    import winreg
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, _RUN_KEY) as k:
+        if enable:
+            winreg.SetValueEx(k, app_name, 0, winreg.REG_SZ, cmd)
+            return True
+        try:
+            winreg.DeleteValue(k, app_name)
+        except FileNotFoundError:
+            pass
+    return True

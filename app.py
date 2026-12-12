@@ -21,8 +21,12 @@ HERE = os.path.dirname(os.path.abspath(
     sys.executable if getattr(sys, "frozen", False) else __file__))
 sys.path.insert(0, HERE)
 import feiyu_core as F
+try:
+    from tray import Tray
+except Exception:  # 托盘组件缺失时退回任务栏最小化
+    Tray = None
 
-APP_VERSION = "1.0.5"
+APP_VERSION = "1.0.9"
 GITHUB_REPO = "1600131288/FeiyuAccel"
 UPDATE_API = "https://api.github.com/repos/" + GITHUB_REPO + "/releases/latest"
 UPDATE_PAGE = "https://github.com/" + GITHUB_REPO + "/releases"
@@ -93,6 +97,7 @@ class App:
         self.current_idx = None
         self.busy = False
         self.q = queue.Queue()
+        self.tray = None
 
         root.title("FeiyuAccel")
         w, h = 1120, 760
@@ -109,6 +114,7 @@ class App:
         self.refresh_tree()
         self._fix_stale_proxy()
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
+        self.root.after(600, self._ensure_tray)   # 托盘图标常驻，开机就在
         self.root.after(200, self._drain)
         self.root.after(3000, self._auto_refresh_nodes)
         self.root.after(6000, lambda: threading.Thread(
@@ -151,7 +157,12 @@ class App:
                      borderwidth=0, padding=8)
         st.configure("TCheckbutton", background=BG, foreground=FG, font=("微软雅黑", 10),
                      focuscolor=BG)
-        st.map("TCheckbutton", background=[("active", BG)])
+        st.map("TCheckbutton", background=[("active", BG), ("focus", BG)],
+               foreground=[("active", FG), ("focus", FG)])
+        st.configure("TRadiobutton", background=BG, foreground=FG, font=("微软雅黑", 10),
+                     focuscolor=BG)
+        st.map("TRadiobutton", background=[("active", BG), ("focus", BG)],
+               foreground=[("active", FG), ("focus", FG), ("selected", FG)])
         st.configure("Treeview", background=PANEL, fieldbackground=PANEL, foreground=FG,
                      rowheight=26, borderwidth=0, font=("微软雅黑", 9))
         st.configure("Treeview.Heading", background=PANEL2, foreground=DIM,
@@ -175,6 +186,8 @@ class App:
         self.btn_update = ttk.Button(top, text="检查更新", command=self.on_check_update, width=11)
         self.btn_update.pack(side="right", padx=(0, 10))
         ttk.Button(top, text="重启", command=self.on_restart, width=6).pack(side="right", padx=(0, 6))
+        ttk.Button(top, text="⚙ 设置", command=self._open_settings, width=8).pack(
+            side="right", padx=(0, 6))
 
         sub = ttk.Frame(root, padding=(18, 0, 18, 8))
         sub.pack(fill="x")
@@ -235,6 +248,7 @@ class App:
         ttk.Checkbutton(opt, text="TUN 模式 · 全机接管",
                         variable=self.var_tun, command=self.on_toggle_tun).pack(side="left", padx=(18, 2))
         ttk.Button(opt, text="?", width=2, command=self.on_tun_help).pack(side="left")
+        self.var_auto = tk.BooleanVar(value=F.autostart_enabled())
         self.lbl_ip = ttk.Label(opt, text="出口: -", style="Dim.TLabel")
         self.lbl_ip.pack(side="right")
 
@@ -295,6 +309,8 @@ class App:
                     getattr(self, name).configure(state=state)
                 elif kind == "retry":
                     self.root.after(200, lambda ix=payload: self._connect_idx(ix))
+                elif kind == "smart_retry":
+                    self.root.after(600, lambda: self.on_smart(auto=True))
                 elif kind == "update":
                     self._on_update_msg(payload)
         except queue.Empty:
@@ -593,6 +609,134 @@ class App:
         except Exception as e:
             self._log(f"系统代理设置失败: {e}", "err")
 
+    def _autostart_cmd(self):
+        """写进注册表的命令行，带 --min 让开机时安静缩到任务栏"""
+        if getattr(sys, "frozen", False):
+            return f'"{sys.executable}" --min'
+        return f'"{sys.executable}" "{os.path.join(HERE, "app.py")}" --min'
+
+    def on_toggle_autostart(self):
+        v = bool(self.var_auto.get())
+        try:
+            F.set_autostart(v, self._autostart_cmd() if v else "")
+            self._log("开机自启已" + ("开启（下次登录自动运行）" if v else "关闭"), "ok")
+        except Exception as e:
+            self.var_auto.set(not v)
+            self._log(f"设置自启失败: {e}", "err")
+
+    def _open_settings(self):
+        """设置窗口：开机自启 + 关闭窗口时的行为"""
+        old = getattr(self, "_settings_win", None)
+        try:
+            if old is not None and old.winfo_exists():
+                old.lift()
+                old.focus_force()
+                return
+        except Exception:
+            pass
+
+        w = tk.Toplevel(self.root)
+        self._settings_win = w
+        w.title("设置")
+        w.configure(bg=BG)
+        w.resizable(False, False)
+        w.transient(self.root)
+        try:
+            w.iconbitmap(default=os.path.join(HERE, "assets", "icon.ico"))
+        except Exception:
+            pass
+
+        box = tk.Frame(w, bg=BG, padx=24, pady=20)
+        box.pack(fill="both", expand=True)
+
+        def section(text):
+            f = tk.Frame(box, bg=BG)
+            f.pack(fill="x", pady=(0, 6))
+            tk.Label(f, text=text, bg=BG, fg=ACCENT,
+                     font=("微软雅黑", 10, "bold")).pack(anchor="w")
+            return f
+
+        # ---- 启动
+        section("启动")
+        tk.Checkbutton(box, text="开机自动启动（登录 Windows 后自动运行）",
+                       variable=self.var_auto, bg=BG, fg=FG, selectcolor=PANEL2,
+                       activebackground=BG, activeforeground=FG,
+                       font=("微软雅黑", 10), bd=0, highlightthickness=0,
+                       cursor="hand2", anchor="w").pack(anchor="w")
+        ttk.Label(box, text="开启后会在登录时静默缩到托盘，不弹窗口",
+                  style="Dim.TLabel").pack(anchor="w", padx=(24, 0), pady=(2, 0))
+
+        # ---- 关闭行为
+        tk.Frame(box, bg=PANEL2, height=1).pack(fill="x", pady=16)
+        section("关闭窗口时")
+        cur = self.settings.get("close_action")
+        if cur not in ("minimize", "quit"):
+            cur = "minimize"
+        var_close = tk.StringVar(value=cur)
+        self._var_close = var_close
+        opts = [
+            ("minimize", "最小化到托盘", "缩进右下角，代理继续工作（推荐）"),
+            ("quit", "直接退出程序", "断开连接并关掉系统代理"),
+        ]
+        for val, label, tip in opts:
+            row = tk.Frame(box, bg=BG)
+            row.pack(fill="x", pady=(3, 0))
+            tk.Radiobutton(row, text=label, value=val, variable=var_close,
+                           bg=BG, fg=FG, selectcolor=PANEL2,
+                           activebackground=BG, activeforeground=FG,
+                           font=("微软雅黑", 10), bd=0, highlightthickness=0,
+                           cursor="hand2", anchor="w").pack(side="left")
+            tk.Label(row, text="   " + tip, bg=BG, fg=DIM,
+                     font=("微软雅黑", 9)).pack(side="left")
+
+        # ---- 底部按钮
+        tk.Frame(box, bg=PANEL2, height=1).pack(fill="x", pady=16)
+        btns = tk.Frame(box, bg=BG)
+        btns.pack(fill="x")
+        ttk.Button(btns, text="保存", style="Accent.TButton",
+                   command=lambda: self._save_settings_win(var_close)).pack(side="right")
+        ttk.Button(btns, text="取消", command=w.destroy).pack(side="right", padx=(0, 8))
+        ttk.Button(btns, text="恢复默认", command=self._reset_settings_win).pack(side="left")
+
+        w.update_idletasks()
+        px = self.root.winfo_rootx() + (self.root.winfo_width() - w.winfo_width()) // 2
+        py_ = self.root.winfo_rooty() + (self.root.winfo_height() - w.winfo_height()) // 3
+        w.geometry(f"+{max(0, px)}+{max(0, py_)}")
+        w.grab_set()
+
+    def _reset_settings_win(self):
+        try:
+            self.var_auto.set(False)
+        except Exception:
+            pass
+        try:
+            self._var_close.set("minimize")
+        except Exception:
+            pass
+
+    def _save_settings_win(self, var_close):
+        v = bool(self.var_auto.get())
+        old_auto = F.autostart_enabled()
+        if v != old_auto:
+            try:
+                F.set_autostart(v, self._autostart_cmd() if v else "")
+                self._log("开机自启已" + ("开启（下次登录自动运行）" if v else "关闭"), "ok")
+            except Exception as e:
+                self.var_auto.set(old_auto)
+                self._log(f"设置自启失败: {e}", "err")
+                messagebox.showwarning("设置", "开机自启没有写入成功：\n" + str(e))
+                return
+        mode = var_close.get()
+        self.settings["close_action"] = mode
+        F.save_settings(self.settings)
+        self._log("关闭行为：已改为「" +
+                  {"minimize": "最小化到托盘", "quit": "直接退出"}.get(mode, "最小化到托盘") + "」", "ok")
+        try:
+            self._settings_win.destroy()
+        except Exception:
+            pass
+        self._set_status("设置已保存")
+
     def on_tun_help(self):
         messagebox.showinfo(
             "TUN 模式是什么",
@@ -683,7 +827,9 @@ class App:
 
         threading.Thread(target=work, daemon=True).start()
 
-    def on_smart(self):
+    def on_smart(self, auto=False):
+        if not auto:
+            self._smart_retry = 0
         if self.busy:
             return
         if not self.nodes:
@@ -728,9 +874,31 @@ class App:
             cands.sort(key=lambda x: x[1])
             cands = cands[:6]
             if not cands:
+                # 一个都不通 —— 自动换一批节点再挑一次，不用人管
+                if getattr(self, "_smart_retry", 0) < 1:
+                    self._smart_retry = getattr(self, "_smart_retry", 0) + 1
+                    self._log(f"测了 {tried} 个全不通，自动刷新节点库再挑…", "warn")
+                    self._set_status("节点全不通，正在刷新节点…")
+                    try:
+                        objs, _rep = F.fetch_free_nodes(log=self._log)
+                        if objs:
+                            objs.sort(key=proto_rank)
+                            added = F.add_nodes(objs, self.nodes)
+                            F.save_nodes(self.nodes)
+                            self.q.put(("tree", None))
+                            self._log(f"刷新到 {len(objs)} 个，新增 {added} 个，重新挑…", "ok")
+                        else:
+                            self._log("没抓到新节点", "err")
+                    except Exception as e:
+                        self._log(f"刷新节点失败: {e}", "err")
+                    self.busy = False
+                    self.q.put(("btn", ("btn_smart", "normal")))
+                    self.q.put(("smart_retry", None))
+                    return
+                self._smart_retry = 0
                 self.busy = False
                 self.q.put(("btn", ("btn_smart", "normal")))
-                self._log(f"测了 {tried} 个都没通，再点一次「获取免费节点」换一批", "err")
+                self._log(f"刷新后还是不通（{tried} 个全挂），当前网络本身可能有问题", "err")
                 self._set_status("没有可用节点")
                 return
 
@@ -805,7 +973,16 @@ class App:
 
     def on_restart(self):
         if not messagebox.askyesno(
-                "重启程序", "重启 FeiyuAccel？\n\n当前连接会断开，程序关闭后自动重新打开。"):
+                "重启程序",
+                "关掉内核和系统代理，然后自动重新打开。当前连接会断，两秒就回来。\n\n"
+                "下面这些情况重启一下就好：\n"
+                "· 连上了但网页打不开，别的软件也没网\n"
+                "· 日志卡着不动，内核假死\n"
+                "· 节点列表显示不对、点不动\n"
+                "· 关软件时被强杀，系统代理残留导致全机断网\n"
+                "· 刚改完设置（TUN、端口），想让它立刻生效\n"
+                "· 抓完新节点，想让列表重新排一遍\n\n"
+                "现在重启？"):
             return
         self._log("正在重启程序…", "hl")
         self._set_status("正在重启…")
@@ -990,7 +1167,23 @@ class App:
         self.root.destroy()
 
     def on_close(self):
+        """点 X 按设置来：缩托盘，或者直接退出"""
+        mode = self.settings.get("close_action")
+        if mode not in ("minimize", "quit"):
+            mode = "minimize"
+        if mode == "minimize":
+            self._minimize_to_tray()
+        else:
+            self._do_exit()
+
+    def _do_exit(self):
+        """真正退出：断连 + 关代理 + 销毁窗口"""
         try:
+            if self.tray:
+                try:
+                    self.tray.hide()
+                except Exception:
+                    pass
             if self.connected:
                 self.kernel.stop()
                 try:
@@ -999,6 +1192,54 @@ class App:
                     pass
         finally:
             self.root.destroy()
+
+    def _ensure_tray(self):
+        """第一次缩托盘时才创建图标，创建失败返回 False"""
+        if Tray is None:
+            return False
+        if self.tray is None:
+            try:
+                ico = os.path.join(HERE, "assets", "icon.ico")
+                self.tray = Tray(sys.executable, "FeiyuAccel · 双击显示",
+                                 self._restore_from_tray, self._quit_from_tray,
+                                 icon_path=ico)
+            except Exception:
+                self.tray = None
+                return False
+        try:
+            return self.tray.show()
+        except Exception:
+            return False
+
+    def _minimize_to_tray(self):
+        """缩进右下角托盘，代理保持工作（图标常驻，不反复增删）"""
+        try:
+            self.root.withdraw()
+        except Exception:
+            pass
+        if self.tray is None and not self._ensure_tray():
+            try:
+                self.root.deiconify()
+                self.root.iconify()
+            except Exception:
+                pass
+            self._log("托盘图标没起来，已最小化到任务栏", "err")
+            return
+        self._log("已缩到右下角托盘，点鲸鱼图标回来，右键可以退出", "hl")
+
+    def _restore_from_tray(self):
+        """从托盘点回来（图标继续留在托盘里）"""
+        try:
+            self.root.deiconify()
+            self.root.state("normal")
+            self.root.lift()
+            self.root.focus_force()
+        except Exception:
+            pass
+
+    def _quit_from_tray(self):
+        """托盘右键 → 退出"""
+        self._do_exit()
 
 
 def main():
@@ -1014,6 +1255,18 @@ def main():
     except Exception:
         pass
     app = App(root)
+    # 开机自启时带 --min：直接缩进托盘，不弹窗抢焦点
+    if "--min" in sys.argv:
+        def _quiet_start():
+            try:
+                if app._ensure_tray():
+                    root.withdraw()
+                else:
+                    root.iconify()
+                    root.after(200, root.iconify)
+            except Exception:
+                pass
+        root.after(1200, _quiet_start)
     mode = os.environ.get("FEIYU_AUTOTEST", "").strip()
     if mode:
         def _auto():
@@ -1024,6 +1277,8 @@ def main():
                     app.on_smart()
                 elif mode == "import":
                     pass
+                elif mode == "settings":
+                    app._open_settings()
             except Exception as e:
                 print("autotest err", e)
         root.after(1200, _auto)
