@@ -22,7 +22,7 @@ HERE = os.path.dirname(os.path.abspath(
 sys.path.insert(0, HERE)
 import feiyu_core as F
 
-APP_VERSION = "1.0.4"
+APP_VERSION = "1.0.5"
 GITHUB_REPO = "1600131288/FeiyuAccel"
 UPDATE_API = "https://api.github.com/repos/" + GITHUB_REPO + "/releases/latest"
 UPDATE_PAGE = "https://github.com/" + GITHUB_REPO + "/releases"
@@ -232,8 +232,9 @@ class App:
         self.var_tun = tk.BooleanVar(value=bool(self.settings.get("tun", False)))
         ttk.Checkbutton(opt, text="系统代理（浏览器/软件走代理）",
                         variable=self.var_sysproxy, command=self.on_toggle_proxy).pack(side="left")
-        ttk.Checkbutton(opt, text="TUN 模式（全局，需管理员）",
-                        variable=self.var_tun, command=self.on_toggle_tun).pack(side="left", padx=18)
+        ttk.Checkbutton(opt, text="TUN 模式 · 全机接管",
+                        variable=self.var_tun, command=self.on_toggle_tun).pack(side="left", padx=(18, 2))
+        ttk.Button(opt, text="?", width=2, command=self.on_tun_help).pack(side="left")
         self.lbl_ip = ttk.Label(opt, text="出口: -", style="Dim.TLabel")
         self.lbl_ip.pack(side="right")
 
@@ -591,6 +592,16 @@ class App:
                 self._log("系统代理关闭（仍可用 127.0.0.1:7890 手动代理）", "warn")
         except Exception as e:
             self._log(f"系统代理设置失败: {e}", "err")
+
+    def on_tun_help(self):
+        messagebox.showinfo(
+            "TUN 模式是什么",
+            "不开 TUN：只有浏览器、下载器这类会读系统代理的软件能出去，\n"
+            "游戏、Steam、命令行、部分软件照样直连。\n\n"
+            "开了 TUN：装一张虚拟网卡，整台电脑的流量都走加速器，\n"
+            "游戏也能加速。第一次开需要管理员权限，会弹一次 UAC。\n\n"
+            "副作用：内核没跑起来的时候会短暂断网，把 TUN 关掉就恢复。\n"
+            "平时上网用不着它，打游戏卡才需要开。")
 
     def on_toggle_tun(self):
         v = bool(self.var_tun.get())

@@ -16,7 +16,7 @@ import zipfile
 
 APP = "FeiyuAccel"
 APP_CN = "FeiyuAccel 免费节点加速器"
-VER = "1.0.4"
+VER = "1.0.5"
 PUB = "FeiyuAccel"
 UNKEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\FeiyuAccel"
 
