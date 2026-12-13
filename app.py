@@ -13,6 +13,7 @@ import re
 import threading
 import time
 import tkinter as tk
+import webbrowser
 import urllib.request
 import tkinter.font as tkfont
 from tkinter import ttk, simpledialog
@@ -28,7 +29,7 @@ try:
 except Exception:  # 托盘组件缺失时退回任务栏最小化
     Tray = None
 
-APP_VERSION = "1.4.1"
+APP_VERSION = "1.4.2"
 GITHUB_REPO = "1600131288/FeiyuAccel"
 UPDATE_API = "https://api.github.com/repos/" + GITHUB_REPO + "/releases/latest"
 UPDATE_PAGE = "https://github.com/" + GITHUB_REPO + "/releases"
@@ -279,7 +280,10 @@ class App:
         self.btn_update = uk.Btn(top, "检查更新", self.on_check_update, kind="ghost", height=30)
         self.btn_update.pack(side="right", padx=(0, 8))
         uk.Btn(top, "重启", self.on_restart, kind="ghost", height=30).pack(side="right", padx=(0, 4))
-        uk.Btn(top, "设置", self._open_settings, kind="ghost", height=30).pack(side="right")
+        uk.Btn(top, "设置", self._open_settings, kind="ghost", height=30).pack(side="right", padx=(0, 4))
+        self.btn_star = uk.Btn(top, T("★ 给个 Star"), self._open_star,
+                               kind="star", height=30, font=("微软雅黑", 9, "bold"))
+        self.btn_star.pack(side="right")
 
         sub = ttk.Frame(root, padding=(18, 0, 18, 8))
         sub.pack(fill="x")
@@ -812,6 +816,16 @@ class App:
         except Exception as e:
             self.var_auto.set(not v)
             self._log(T("设置自启失败: {}").format(e), "err")
+
+    GITHUB_URL = "https://github.com/1600131288/FeiyuAccel"
+
+    def _open_star(self):
+        """打开仓库页 —— 点赞得在网页上点，客户端没法替用户点"""
+        try:
+            webbrowser.open(self.GITHUB_URL)
+            self._log(T("已在浏览器打开项目主页，点右上角的 Star 就行"), "ok")
+        except Exception as e:
+            messagebox.showwarning(T("打不开浏览器"), self.GITHUB_URL + "\n\n" + str(e))
 
     def _open_settings(self):
         """设置窗口：开机自启 + 关闭窗口时的行为"""

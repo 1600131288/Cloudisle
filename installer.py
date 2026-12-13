@@ -18,7 +18,7 @@ import tkinter as tk
 
 APP = "FeiyuAccel"
 APP_CN = "FeiyuAccel 免费节点加速器"
-VER = "1.4.1"
+VER = "1.4.2"
 
 # ---------------------------------------------------------------- 多语言
 _LANG = "zh_CN"

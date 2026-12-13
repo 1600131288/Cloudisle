@@ -217,6 +217,9 @@ EN = {
     "TUN 模式已开启（重连生效）": "TUN mode on (takes effect on reconnect)",
     "TUN 模式已关闭（重连生效）": "TUN mode off (takes effect on reconnect)",
     "开始下载 {}": "Downloading {}",
+    "★ 给个 Star": "★ Star on GitHub",
+    "已在浏览器打开项目主页，点右上角的 Star 就行": "Opened the project page — click Star at the top right",
+    "打不开浏览器": "Cannot open browser",
 }
 
 JA = {
@@ -418,6 +421,9 @@ JA = {
     "TUN 模式已开启（重连生效）": "TUN モード ON（再接続で反映）",
     "TUN 模式已关闭（重连生效）": "TUN モード OFF（再接続で反映）",
     "开始下载 {}": "ダウンロード開始 {}",
+    "★ 给个 Star": "★ Star を付ける",
+    "已在浏览器打开项目主页，点右上角的 Star 就行": "プロジェクトページを開きました。右上の Star を押してください",
+    "打不开浏览器": "ブラウザを開けません",
 }
 
 TW = {
@@ -619,6 +625,9 @@ TW = {
     "TUN 模式已开启（重连生效）": "TUN 模式已開啟（重連生效）",
     "TUN 模式已关闭（重连生效）": "TUN 模式已關閉（重連生效）",
     "开始下载 {}": "開始下載 {}",
+    "★ 给个 Star": "★ 給個 Star",
+    "已在浏览器打开项目主页，点右上角的 Star 就行": "已在瀏覽器開啟專案首頁，點右上角的 Star 即可",
+    "打不开浏览器": "無法開啟瀏覽器",
 }
 
 LANGS = {"en": EN, "ja": JA, "zh_TW": TW}
