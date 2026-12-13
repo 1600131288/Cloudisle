@@ -584,6 +584,16 @@ def add_nodes(objs, nodes=None):
 
 
 # ---------------------------------------------------------------- 配置生成
+def _rule_sets():
+    """本地 .srs 规则集；缺文件就返回空列表（宁可不分流也别让内核起不来）"""
+    out = []
+    for tag, name in (("geosite-cn", "geosite-cn.srs"), ("geoip-cn", "geoip-cn.srs")):
+        p = os.path.join(DATA, "rule_set", name)
+        if os.path.exists(p):
+            out.append({"tag": tag, "type": "local", "format": "binary", "path": p})
+    return out
+
+
 def build_config(node, settings=None, for_tun=None):
     settings = settings or load_settings()
     mixed_port = int(settings.get("mixed_port") or 7890)
@@ -594,6 +604,11 @@ def build_config(node, settings=None, for_tun=None):
     ob["tag"] = "proxy"
     ob.setdefault("tcp_fast_open", True)
     ob.setdefault("tcp_multi_path", False)
+    # 多路复用：把多个连接塞进一条隧道，省掉反复握手的往返。
+    # 高延迟节点收益明显，但服务端不一定支持，所以做成开关，默认关。
+    if settings.get("mux", False) and ob.get("type") in ("vless", "vmess", "trojan", "shadowsocks"):
+        ob["multiplex"] = {"enabled": True, "protocol": "h2mux",
+                           "max_streams": 8, "padding": True}
 
     inbounds = [{
         "type": "mixed", "tag": "mixed-in",
@@ -616,8 +631,10 @@ def build_config(node, settings=None, for_tun=None):
             ],
             "rules": [
                 {"ip_is_private": True, "server": "dns-local"},
+                # 国内域名用 223.5.5.5，省一个来回；国外域名走远程，避免被污染解析到错误 IP
+                {"rule_set": "geosite-cn", "server": "dns-local"},
             ],
-            "final": "dns-remote" if (tun_on or not settings.get("system_proxy", True)) else "dns-local",
+            "final": "dns-remote",
             "strategy": "prefer_ipv4",
         },
         "inbounds": inbounds,
@@ -627,7 +644,11 @@ def build_config(node, settings=None, for_tun=None):
                 {"action": "sniff"},
                 {"protocol": "dns", "action": "hijack-dns"},
                 {"ip_is_private": True, "action": "route", "outbound": "direct"},
+                # 国内站点直连 —— 不绕代理，速度和直连一样（最大的提速来源）
+                {"rule_set": "geosite-cn", "action": "route", "outbound": "direct"},
+                {"rule_set": "geoip-cn", "action": "route", "outbound": "direct"},
             ],
+            "rule_set": _rule_sets(),
             "final": "proxy",
             "auto_detect_interface": True,
             "default_domain_resolver": "dns-local",
@@ -1007,7 +1028,8 @@ def test_speed(nodes, seconds=4, threads=2, concurrency=3, on_result=None):
 
     logf = open(os.path.join(DATA, "speed.log"), "wb")
     proc = subprocess.Popen([CORE, "run", "-c", path], stdout=logf, stderr=logf,
-                            cwd=os.path.join(ROOT, "core"))
+                            cwd=os.path.join(ROOT, "core"),
+                            creationflags=CREATE_NO_WINDOW)   # 不然实测带宽时会弹黑框
     results = {}
     try:
         deadline = time.time() + 8

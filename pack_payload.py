@@ -9,7 +9,8 @@ OUT = r"D:\FeiyuAccel\payload.zip"
 SKIP_DIRS = {"__pycache__"}
 SKIP_FILES = {"settings.json", "cache.db"}
 # 额外带进安装包的运行期目录（内核等）
-EXTRA = [("core", r"D:\FeiyuAccel\core")]
+EXTRA = [("core", r"D:\FeiyuAccel\core"),
+         ("data/rule_set", r"D:\FeiyuAccel\data\rule_set")]
 # 额外单文件（节点快照，装完即有节点可用）
 EXTRA_FILES = [("data/nodes.json", r"D:\FeiyuAccel\data\nodes.json")]
 

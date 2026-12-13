@@ -28,7 +28,7 @@ try:
 except Exception:  # 托盘组件缺失时退回任务栏最小化
     Tray = None
 
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.1"
 GITHUB_REPO = "1600131288/FeiyuAccel"
 UPDATE_API = "https://api.github.com/repos/" + GITHUB_REPO + "/releases/latest"
 UPDATE_PAGE = "https://github.com/" + GITHUB_REPO + "/releases"
@@ -166,6 +166,9 @@ class App:
         self.fallback = []
         self.kernel_busy = False
         self.connected = False
+        self._alive_job = None       # 探活定时器
+        self._fail_streak = 0        # 连续探活失败次数
+        self._ban = {}               # 失效节点 -> 拉黑时间（免费节点同一批一起死，不拉黑会反复选中）
         self.current_idx = None
         self.busy = False
         self.q = queue.Queue()
@@ -179,8 +182,8 @@ class App:
         root.configure(bg=BG)
         self._setup_style()
         self._build()
-        self._log("内核: sing-box 1.14.9  内核路径: core\\sing-box.exe")
-        self._log(f"节点库: {len(self.nodes)} 个节点")
+        self._log(T("内核: {}  内核路径: {}").format("sing-box " + (getattr(F, "KERNEL_VER", "") or "1.14.9"), "core\\sing-box.exe"))
+        self._log(T("节点库: {} 个节点").format(len(self.nodes)))
         if not F.is_admin():
             self._log("提示: 当前非管理员，TUN 模式不可用（普通模式够用）")
         self.refresh_tree()
@@ -370,10 +373,11 @@ class App:
 
     # -------------------------------------------------------------- 日志
     def _log(self, msg, tag=None):
-        self.q.put(("log", (msg, tag)))
+        # 日志也要跟着界面语言走，T 查不到会原样返回，所以直接包一层没副作用
+        self.q.put(("log", (T(msg), tag)))
 
     def _set_status(self, text):
-        self.q.put(("status", text))
+        self.q.put(("status", T(text)))
 
     def _drain(self):
         try:
@@ -390,6 +394,23 @@ class App:
                     self.txt.configure(state="disabled")
                 elif kind == "status":
                     self.status.configure(text=payload)
+                elif kind == "alive":
+                    d = payload or 0
+                    if d:
+                        self._fail_streak = 0
+                        self._log(T("节点恢复，延迟 {} ms").format(d), "ok")
+                    else:
+                        self._fail_streak += 1
+                        self._log(T("当前节点探活失败（{}/2）").format(self._fail_streak), "warn")
+                        if self._fail_streak >= 2:
+                            self._fail_streak = 0
+                            if self._alive_job:
+                                try:
+                                    self.root.after_cancel(self._alive_job)
+                                except Exception:
+                                    pass
+                                self._alive_job = None
+                            self._auto_switch()
                 elif kind == "tree":
                     self.refresh_tree()
                 elif kind == "delay":
@@ -430,7 +451,12 @@ class App:
         if sp is None:
             sp = n.get("_speed")
         stxt = "—" if sp is None else (f"{sp:.2f} MB/s" if sp else "×")
-        return (n.get("_name", "")[:44], n.get("type", ""),
+        raw = n.get("_name", "")
+        try:
+            raw = i18n.localize_node(raw)
+        except Exception:
+            pass
+        return (raw[:44], n.get("type", ""),
                 f"{n.get('server','')}:{n.get('server_port','')}", dtxt, stxt)
 
     def refresh_tree(self):
@@ -505,7 +531,7 @@ class App:
         def work():
             try:
                 if url.startswith("http"):
-                    self._log(f"拉取订阅… {url[:70]}")
+                    self._log(T("拉取订阅… {}").format(url[:70]))
                     txt = F.fetch_text(url, timeout=30)
                 else:
                     txt = url
@@ -515,10 +541,10 @@ class App:
                     return
                 added = F.add_nodes(objs, self.nodes)
                 F.save_nodes(self.nodes)
-                self._log(f"导入成功: 解析 {len(objs)} 个，新增 {added} 个", "ok")
+                self._log(T("导入成功: 解析 {} 个，新增 {} 个").format(len(objs), added), "ok")
                 self.q.put(("tree", None))
             except Exception as e:
-                self._log(f"导入失败: {e}", "err")
+                self._log(T("导入失败: {}").format(e), "err")
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -540,7 +566,7 @@ class App:
                 return
             added = F.add_nodes(objs, self.nodes)
             F.save_nodes(self.nodes)
-            self._log(f"粘贴导入: 解析 {len(objs)} 个，新增 {added} 个", "ok")
+            self._log(T("粘贴导入: 解析 {} 个，新增 {} 个").format(len(objs), added), "ok")
             self.refresh_tree()
             win.destroy()
 
@@ -566,16 +592,16 @@ class App:
             objs.sort(key=proto_rank)
             added = F.add_nodes(objs, self.nodes)
             F.save_nodes(self.nodes)
-            self._log(f"抓取完成: {len(objs)} 个节点，新增 {added} 个进库", "ok")
+            self._log(T("抓取完成: {} 个节点，新增 {} 个进库").format(len(objs), added), "ok")
             self.q.put(("tree", None))
             self.busy = False
             self.q.put(("btn", ("btn_smart", "normal")))
-            self._set_status(f"节点库共 {len(self.nodes)} 个")
+            self._set_status(T("节点库共 {} 个").format(len(self.nodes)))
 
             # 未连接时顺手把前面一批测活，死的标出来，省得一个个试
             if not self.connected and len(self.nodes) > 0:
                 top_n = min(60, len(self.nodes))
-                self._log(f"自动测活前 {top_n} 个，先把真能用的挑出来…", "hl")
+                self._log(T("自动测活前 {} 个，先把真能用的挑出来…").format(top_n), "hl")
                 subset = self.nodes[:top_n]
                 alive = {"n": 0}
 
@@ -588,9 +614,9 @@ class App:
                     F.batch_test(subset, on_result=on_res,
                                  concurrency=8, timeout_ms=5000)
                 except Exception as e:
-                    self._log(f"自动测活出错: {e}", "err")
-                self._log(f"测活完成: {top_n} 个里 {alive['n']} 个能连", "ok")
-                self._set_status(f"节点库共 {len(self.nodes)} 个，{alive['n']} 个可用")
+                    self._log(T("自动测活出错: {}").format(e), "err")
+                self._log(T("测活完成: {} 个里 {} 个能连").format(top_n, alive['n']), "ok")
+                self._set_status(T("节点库共 {} 个，{} 个可用").format(len(self.nodes), alive['n']))
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -638,7 +664,7 @@ class App:
                     self._log("配置校验失败: " + out.strip().replace("\n", " ")[:300], "err")
                     self.q.put(("state", (False, "配置错误")))
                     return
-                self._log(f"连接 → {node.get('_name')}  [{node.get('type')} {node.get('server')}:{node.get('server_port')}]", "hl")
+                self._log(T("连接 → {}  [{} {}:{}]").format(node.get('_name'), node.get('type'), node.get('server'), node.get('server_port')), "hl")
                 self.kernel.start(path)
                 if not self._wait_port(int(settings["mixed_port"]), 12):
                     tail = self.kernel.tail(12).strip().replace("\n", " ")[-300:]
@@ -661,9 +687,9 @@ class App:
                 j, err = F.local_ip_via_proxy(int(settings["mixed_port"]))
                 if j:
                     self.q.put(("ip", f"{j.get('country','?')} · {j.get('query','?')}"))
-                    self._log(f"出口 IP: {j.get('query')} ({j.get('country')} / {j.get('isp')})", "ok")
+                    self._log(T("出口 IP: {} ({} / {})").format(j.get('query'), j.get('country'), j.get('isp')), "ok")
                 else:
-                    self._log(f"出口检测失败（节点可能不通）: {err}", "warn")
+                    self._log(T("出口检测失败（节点可能不通）: {}").format(err), "warn")
                     nxt = self.fallback.pop(0) if self.fallback else None
                     if nxt is not None and nxt < len(self.nodes):
                         self._log("自动切换到备用节点: "
@@ -672,7 +698,7 @@ class App:
                     else:
                         self._set_status("这个节点不通，手动换一个")
             except Exception as e:
-                self._log(f"连接异常: {e}", "err")
+                self._log(T("连接异常: {}").format(e), "err")
                 self.q.put(("state", (False, "出错")))
             finally:
                 self.busy = False
@@ -685,6 +711,53 @@ class App:
         self.pill_state.set(text, color)
         self.btn_disc.set_state("normal" if connected else "disabled")
         self.btn_conn.set_state("disabled" if connected else "normal")
+        if self._alive_job:
+            try:
+                self.root.after_cancel(self._alive_job)
+            except Exception:
+                pass
+            self._alive_job = None
+        self._fail_streak = 0
+        if connected:
+            self._alive_job = self.root.after(20000, self._watch_alive)
+
+    # ---------------------------------------------------------- 自动换节点
+    def _watch_alive(self):
+        """连上以后隔 25 秒问一次 Clash API：当前节点还活着吗"""
+        self._alive_job = None
+        if not self.connected:
+            return
+        if self.busy:
+            self._alive_job = self.root.after(8000, self._watch_alive)
+            return
+
+        def work():
+            d = 0
+            try:
+                d = F.test_delay("proxy", timeout=6000)
+            except Exception:
+                d = 0
+            self.q.put(("alive", d))
+
+        threading.Thread(target=work, daemon=True).start()
+        self._alive_job = self.root.after(25000, self._watch_alive)
+
+    def _auto_switch(self):
+        """当前节点废了 —— 拉黑它再走一遍智能连接"""
+        cur = self.settings.get("current")
+        if cur:
+            self._ban[cur] = time.time()
+        self._log("当前节点已失效，自动换一个…", "warn")
+        self.on_smart(auto=True)
+
+    def _route_score(self, i):
+        """选路打分：带宽优先，但延迟太高的往下压。
+        纯按带宽排会选到 700ms 的节点，用起来一样卡。"""
+        mb = self._speed_of(i)
+        dl = self.delays.get(i) or 0
+        if mb <= 0:
+            return -1
+        return mb / (1.0 + dl / 1500.0)
 
     def on_connect(self):
         idx = self.selected()
@@ -723,7 +796,7 @@ class App:
                 F.set_system_proxy(enable=False)
                 self._log("系统代理关闭（仍可用 127.0.0.1:7890 手动代理）", "warn")
         except Exception as e:
-            self._log(f"系统代理设置失败: {e}", "err")
+            self._log(T("系统代理设置失败: {}").format(e), "err")
 
     def _autostart_cmd(self):
         """写进注册表的命令行，带 --min 让开机时安静缩到任务栏"""
@@ -738,7 +811,7 @@ class App:
             self._log("开机自启已" + ("开启（下次登录自动运行）" if v else "关闭"), "ok")
         except Exception as e:
             self.var_auto.set(not v)
-            self._log(f"设置自启失败: {e}", "err")
+            self._log(T("设置自启失败: {}").format(e), "err")
 
     def _open_settings(self):
         """设置窗口：开机自启 + 关闭窗口时的行为"""
@@ -875,7 +948,7 @@ class App:
                 self._log("开机自启已" + ("开启（下次登录自动运行）" if v else "关闭"), "ok")
             except Exception as e:
                 self.var_auto.set(old_auto)
-                self._log(f"设置自启失败: {e}", "err")
+                self._log(T("设置自启失败: {}").format(e), "err")
                 messagebox.showwarning("设置", "开机自启没有写入成功：\n" + str(e))
                 return
         mode = var_close.get()
@@ -893,10 +966,10 @@ class App:
             lg = var_lang.get()
             if lg in i18n.LANG_NAMES:
                 self.settings["lang"] = lg
-                self._log("界面语言：" + i18n.LANG_NAMES[lg] + "（重启后生效）", "ok")
+                self._log(T("界面语言：{}（重启后生效）").format(i18n.LANG_NAMES[lg]), "ok")
         F.save_settings(self.settings)
-        self._log("关闭行为：已改为「" +
-                  {"minimize": "最小化到托盘", "quit": "直接退出"}.get(mode, "最小化到托盘") + "」", "ok")
+        self._log(T("关闭行为：已改为「{}」").format(
+            T({"minimize": "最小化到托盘", "quit": "直接退出"}.get(mode, "最小化到托盘"))), "ok")
         try:
             self._settings_win.destroy()
         except Exception:
@@ -915,7 +988,7 @@ class App:
             return
         self.settings["tun"] = v
         F.save_settings(self.settings)
-        self._log("TUN 模式已" + ("开启（重连生效）" if v else "关闭（重连生效）"))
+        self._log(T("TUN 模式已开启（重连生效）") if v else T("TUN 模式已关闭（重连生效）"))
 
     def _relaunch_admin(self):
         try:
@@ -926,7 +999,7 @@ class App:
             ctypes.windll.shell32.ShellExecuteW(None, "runas", exe, params, HERE, 1)
             self.root.after(500, self.root.destroy)
         except Exception as e:
-            self._log(f"提权失败: {e}", "err")
+            self._log(T("提权失败: {}").format(e), "err")
 
     # -------------------------------------------------------------- 测速
     def on_test_one(self):
@@ -941,12 +1014,12 @@ class App:
             if d:
                 self.delays[idx] = d
                 self.q.put(("delay", (idx, d)))
-                self._log(f"延迟 {d} ms", "ok")
-                self._set_status(f"延迟 {d} ms")
+                self._log(T("延迟 {} ms").format(d), "ok")
+                self._set_status(T("延迟 {} ms").format(d))
             else:
                 self.delays[idx] = 0
                 self.q.put(("delay", (idx, 0)))
-                self._log(f"延迟测试失败: {err}", "err")
+                self._log(T("延迟测试失败: {}").format(err), "err")
                 self._set_status("节点不通")
 
         threading.Thread(target=work, daemon=True).start()
@@ -963,7 +1036,7 @@ class App:
             time.sleep(1.2)
         self.busy = True
         n = min(50, len(self.nodes))
-        self._log(f"开始批量测速（前 {n} 个），约 1 分钟…", "hl")
+        self._log(T("开始批量测速（前 {} 个），约 1 分钟…").format(n), "hl")
         self._set_status("批量测速中…")
         self.q.put(("btn", ("btn_testall", "disabled")))
 
@@ -978,9 +1051,9 @@ class App:
             try:
                 F.batch_test(subset, on_result=on_res, concurrency=12, timeout_ms=5000)
             except Exception as e:
-                self._log(f"批量测速出错: {e}", "err")
-            self._log(f"测速完成: 可用 {cnt['ok']} / 不通 {cnt['bad']}", "ok")
-            self._set_status(f"测速完成，可用 {cnt['ok']} 个")
+                self._log(T("批量测速出错: {}").format(e), "err")
+            self._log(T("测速完成: 可用 {} / 不通 {}").format(cnt['ok'], cnt['bad']), "ok")
+            self._set_status(T("测速完成，可用 {} 个").format(cnt['ok']))
             self.busy = False
             self.q.put(("btn", ("btn_testall", "normal")))
 
@@ -1006,17 +1079,20 @@ class App:
             tried = 0
             # 候选池：优先历史实测带宽高的（免费节点低延迟的多半是小水管，
             # 纯按延迟选会选到 0.07 MB/s 的废物，必须先看带宽再看延迟）
-            rated = [i for i in range(len(self.nodes)) if self._speed_of(i) >= 0.15]
-            rated.sort(key=lambda i: -self._speed_of(i))
-            pool = rated[:15]
+            now = time.time()
+            alive = [i for i in range(len(self.nodes))
+                     if now - self._ban.get(self.nodes[i].get("_id") or "", 0) > 600]
+            rated = [i for i in alive if self._speed_of(i) >= 0.15]
+            rated.sort(key=lambda i: -self._route_score(i))
+            pool = rated[:20]
             if len(pool) < 6:
                 for i in sorted(range(len(self.nodes)), key=lambda i: proto_rank(self.nodes[i])):
                     if i not in pool:
                         pool.append(i)
                     if len(pool) >= 18:
                         break
-            pool = pool[:18]
-            self._log(f"候选 {len(pool)} 个（历史带宽优先），先测延迟…", "hl")
+            pool = pool[:24]
+            self._log(T("候选 {} 个（历史带宽优先），先测延迟…").format(len(pool)), "hl")
             subset = [self.nodes[i] for i in pool]
 
             def on_res(k, d):
@@ -1025,18 +1101,18 @@ class App:
             try:
                 res = F.batch_test(subset, on_result=on_res, concurrency=12, timeout_ms=4000)
             except Exception as e:
-                self._log(f"测速失败: {e}", "err")
+                self._log(T("测速失败: {}").format(e), "err")
                 res = {}
             tried = len(res)
 
             cands = [(pool[k], d) for k, d in res.items() if d]
             cands.sort(key=lambda x: x[1])
-            cands = cands[:6]
+            cands = cands[:8]        # 多留两个决赛选手，实测带宽再淘汰
             if not cands:
                 # 一个都不通 —— 自动换一批节点再挑一次，不用人管
                 if getattr(self, "_smart_retry", 0) < 1:
                     self._smart_retry = getattr(self, "_smart_retry", 0) + 1
-                    self._log(f"测了 {tried} 个全不通，自动刷新节点库再挑…", "warn")
+                    self._log(T("测了 {} 个全不通，自动刷新节点库再挑…").format(tried), "warn")
                     self._set_status("节点全不通，正在刷新节点…")
                     try:
                         objs, _rep = F.fetch_free_nodes(log=self._log)
@@ -1045,11 +1121,11 @@ class App:
                             added = F.add_nodes(objs, self.nodes)
                             F.save_nodes(self.nodes)
                             self.q.put(("tree", None))
-                            self._log(f"刷新到 {len(objs)} 个，新增 {added} 个，重新挑…", "ok")
+                            self._log(T("刷新到 {} 个，新增 {} 个，重新挑…").format(len(objs), added), "ok")
                         else:
                             self._log("没抓到新节点", "err")
                     except Exception as e:
-                        self._log(f"刷新节点失败: {e}", "err")
+                        self._log(T("刷新节点失败: {}").format(e), "err")
                     self.busy = False
                     self.q.put(("btn", ("btn_smart", "normal")))
                     self.q.put(("smart_retry", None))
@@ -1057,12 +1133,12 @@ class App:
                 self._smart_retry = 0
                 self.busy = False
                 self.q.put(("btn", ("btn_smart", "normal")))
-                self._log(f"刷新后还是不通（{tried} 个全挂），当前网络本身可能有问题", "err")
+                self._log(T("刷新后还是不通（{} 个全挂），当前网络本身可能有问题").format(tried), "err")
                 self._set_status("没有可用节点")
                 return
 
             # 第二轮：带宽决赛（延迟最低的 6 个，实测下载速度）
-            self._log(f"延迟最低的 {len(cands)} 个进决赛，实测带宽…", "hl")
+            self._log(T("延迟最低的 {} 个进决赛，实测带宽…").format(len(cands)), "hl")
             self._set_status("决赛：实测带宽…")
             sub = [self.nodes[i] for i, _ in cands]
 
@@ -1072,7 +1148,7 @@ class App:
             try:
                 sp = F.test_speed(sub, seconds=5, threads=1, concurrency=3, on_result=on_sp)
             except Exception as e:
-                self._log(f"带宽测试失败: {e}", "err")
+                self._log(T("带宽测试失败: {}").format(e), "err")
                 sp = {}
 
             ranked = []
@@ -1086,7 +1162,7 @@ class App:
             self.busy = False
             self.q.put(("btn", ("btn_smart", "normal")))
             if not ranked:
-                self._log(f"测了 {tried} 个都没通，再点一次「获取免费节点」换一批", "err")
+                self._log(T("测了 {} 个都没通，再点一次「获取免费节点」换一批").format(tried), "err")
                 self._set_status("没有可用节点")
                 return
             _, idx, d, mb = ranked[0]
@@ -1155,7 +1231,7 @@ class App:
                     self._log("节点库是空的，自动抓取免费节点…", "warn")
                 elif len(self.nodes) < 500:
                     need = 1
-                    self._log(f"库里只有 {len(self.nodes)} 个节点，自动扩充…", "warn")
+                    self._log(T("库里只有 {} 个节点，自动扩充…").format(len(self.nodes)), "warn")
                 else:
                     try:
                         age = time.time() - os.path.getmtime(F.NODES_FILE)
@@ -1192,7 +1268,7 @@ class App:
             data, src = http_json_multi(UPDATE_API, timeout=14,
                                         mirrors=self._update_sources())
             if src != "GitHub 直连":
-                self.q.put(("log", ("更新检查走镜像：" + src, "dim")))
+                self.q.put(("log", (T("更新检查走镜像：") + src, "dim")))
         except Exception as e:
             if manual:
                 self.q.put(("update", ("err", str(e))))
@@ -1231,10 +1307,10 @@ class App:
             manual = payload[1]
             self._busy_update = False
             self.btn_update.configure(text=T("检查更新"), state="normal")
-            self._set_status("已是最新版本 v" + APP_VERSION)
+            self._set_status(T("已是最新版本 v") + APP_VERSION)
             if manual:
-                self._log("已是最新版本 v" + APP_VERSION, "ok")
-                messagebox.showinfo("检查更新", "当前已是最新版本 v" + APP_VERSION)
+                self._log(T("已是最新版本 v") + APP_VERSION, "ok")
+                messagebox.showinfo(T("检查更新"), T("当前已是最新版本 v") + APP_VERSION)
             return
         if kind == "new":
             info = payload[1]
@@ -1287,8 +1363,8 @@ class App:
         url = setup.get("browser_download_url") or ""
         name = setup.get("name") or ("FeiyuAccel-" + info["tag"] + "-Setup.exe")
         dest = os.path.join(os.environ.get("TEMP") or HERE, name)
-        self._set_status("开始下载 " + name)
-        self._log("开始下载 " + name, "hl")
+        self._set_status(T("开始下载 {}").format(name))
+        self._log(T("开始下载 {}").format(name), "hl")
         expect = int(setup.get("size") or 0)
         last_err = None
         for base in self._update_sources():
