@@ -8,9 +8,9 @@ Windows 10/11，只需要 Python 3.8+，不装任何第三方库。
 
 Windows 直接装，不用配环境：
 
-**[⬇ FeiyuAccel-1.3.0-Setup.exe](https://github.com/1600131288/FeiyuAccel/releases/download/v1.3.0/FeiyuAccel-1.3.0-Setup.exe)** — 安装包，双击 → 选目录 → 装完自动建快捷方式（84 MB，内置内核与 4000+ 节点快照）
+**[⬇ FeiyuAccel-1.4.1-Setup.exe](https://github.com/1600131288/FeiyuAccel/releases/download/v1.4.1/FeiyuAccel-1.4.1-Setup.exe)** — 安装包，双击 → 选目录 → 装完自动建快捷方式（115 MB，内置内核、规则集与 4200+ 节点快照）
 
-**[⬇ FeiyuAccel-1.0.1-portable.zip](https://github.com/1600131288/FeiyuAccel/releases/download/v1.0.1/FeiyuAccel-1.0.1-portable.zip)** — 绿色版（上一版，解压即用，36 MB）
+**[⬇ FeiyuAccel-Uninstaller.exe](https://github.com/1600131288/FeiyuAccel/releases/download/v1.4.1/FeiyuAccel-Uninstaller.exe)** — 独立卸载器（29 MB，安装时已自动复制进程序目录，一般不用单独下载）
 
 静默安装：`FeiyuAccel-Setup.exe --dir "D:\FeiyuAccel"`
 
