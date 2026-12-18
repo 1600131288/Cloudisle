@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-FeiyuAccel 安装程序
+云屿 / Cloudisle 安装程序
 - 双击运行：图形安装向导，解压程序 + 建快捷方式 + 注册卸载信息
 - 目标目录带 uninstall.exe，删除自身时用 --uninstall 参数
 打包：pyinstaller --onefile --windowed --add-data "payload.zip;." --icon icon.ico installer.py
@@ -16,9 +16,9 @@ import time
 import zipfile
 import tkinter as tk
 
-APP = "FeiyuAccel"
-APP_CN = "FeiyuAccel 免费节点加速器"
-VER = "1.4.2"
+APP = "Cloudisle"
+APP_CN = "云屿加速器"
+VER = "1.4.16"
 
 # ---------------------------------------------------------------- 多语言
 _LANG = "zh_CN"
@@ -40,8 +40,8 @@ _I18N = {
     " MB": [" MB", " MB", " MB"],
     "    桌面与开始菜单快捷方式": ["    Desktop & Start Menu shortcuts", "    デスクトップとスタートメニューのショートカット", "    桌面與開始功能表捷徑"],
     "    注册表卸载项": ["    Registry uninstall entry", "    レジストリのアンインストール情報", "    登錄檔解除安裝項目"],
-    "FeiyuAccel 免费节点加速器 安装程序": ["FeiyuAccel Free Node Accelerator Setup", "FeiyuAccel 無料ノード加速器 セットアップ", "FeiyuAccel 免費節點加速器 安裝程式"],
-    "FeiyuAccel 免费节点加速器 卸载程序": ["FeiyuAccel Free Node Accelerator Uninstaller", "FeiyuAccel 無料ノード加速器 アンインストーラー", "FeiyuAccel 免費節點加速器 解除安裝程式"],
+    "云屿加速器 安装程序": ["Cloudisle Setup", "Cloudisle セットアップ", "雲嶼加速器 安裝程式"],
+    "云屿加速器 卸载程序": ["Cloudisle Uninstaller", "Cloudisle アンインストーラー", "雲嶼加速器 解除安裝程式"],
     "需要约 {} MB 磁盘空间 · 内置 {} 个免费节点": ("Needs about {} MB · built-in {} free nodes", "約 {} MB 必要 · 内蔵 {} 個の無料ノード", "需要約 {} MB · 內建 {} 個免費節點"),
     "开始安装": ("Install", "インストール", "開始安裝"),
     "取消": ("Cancel", "キャンセル", "取消"),
@@ -71,6 +71,7 @@ _I18N = {
     "磁盘 ": ("Drive ", "ドライブ ", "磁碟 "),
     " 不存在。": (" does not exist.", " は存在しません。", " 不存在。"),
     "卸载程序 · v": ("Uninstaller · v", "アンインストーラー · v", "解除安裝程式 · v"),
+    "云屿": ("Cloudisle", "Cloudisle", "雲嶼"),
     "免费节点一键连 · sing-box 内核 · v": ("Free nodes · one click · sing-box · v", "無料ノード・ワンクリック · sing-box · v", "免費節點一鍵連 · sing-box 核心 · v"),
     "安装完成，点右上角关闭或点下面的按钮": ("Install complete. Close it or use the button below", "インストール完了。右上を閉じるか下のボタンで", "安裝完成，點右上角關閉或點下面的按鈕"),
     "关闭正在运行的程序…": ("Closing running app…", "実行中のアプリを終了中…", "關閉正在執行的程式…"),
@@ -97,6 +98,11 @@ _I18N = {
     "简体": ("简体", "简体", "简体"),
     "繁體": ("繁體", "繁體", "繁體"),
     "日本語": ("日本語", "日本語", "日本語"),
+
+    "新版本已安装，是否立即重启？": ["New version installed. Restart now?", "新バージョンをインストールしました。今すぐ再起動しますか？", "新版本已安裝，是否立即重新啟動？"],
+    "安装完成": ("Installation complete", "インストール完了", "安裝完成"),
+    "暂不重启": ("Don't restart", "再起動しない", "暫不重新啟動"),
+    "立即重启": ("Restart now", "今すぐ再起動", "立即重新啟動"),
 }
 
 
@@ -117,7 +123,7 @@ def detect_lang():
     """优先跟主程序的设置走，没有就看系统。"""
     try:
         import json as _j
-        p = os.path.join(os.environ.get("LOCALAPPDATA", ""), "FeiyuAccel", "settings.json")
+        p = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Cloudisle", "settings.json")
         cand = [p, os.path.join(os.path.dirname(sys.executable), "data", "settings.json")]
         for f in cand:
             if os.path.exists(f):
@@ -142,8 +148,12 @@ def detect_lang():
         pass
     return "zh_CN"
 
-PUB = "FeiyuAccel"
-UNKEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\FeiyuAccel"
+PUB = "Cloudisle"
+UNKEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Cloudisle"
+LEGACY_APP = "FeiyuAccel"
+LEGACY_APP_CN = "FeiyuAccel 免费节点加速器"
+LEGACY_UNKEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\FeiyuAccel"
+_RUN_SUBKEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
 BG = "#10161f"
 BG2 = "#16202e"
@@ -156,7 +166,7 @@ LINE = "#243247"
 
 def log(msg):
     try:
-        with open(os.path.join(os.environ.get("TEMP", "."), "feiyu_setup.log"),
+        with open(os.path.join(os.environ.get("TEMP", "."), "cloudisle_setup.log"),
                   "a", encoding="utf-8") as f:
             f.write("%s %s\n" % (time.strftime("%H:%M:%S"), msg))
     except Exception:
@@ -169,7 +179,7 @@ def res(name):
 
 
 def default_dir():
-    for d in (r"D:\FeiyuAccel", os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", APP)):
+    for d in (r"D:\Cloudisle", os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", APP)):
         try:
             drive = os.path.splitdrive(d)[0]
             if drive and not os.path.exists(drive + "\\"):
@@ -178,6 +188,173 @@ def default_dir():
         except Exception:
             continue
     return os.path.join(os.environ.get("LOCALAPPDATA", ""), APP)
+
+
+def _reg_uninstall_location(unkey):
+    import winreg
+    try:
+        sub = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\" + unkey
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, sub) as k:
+            v, _ = winreg.QueryValueEx(k, "InstallLocation")
+            return str(v).strip().strip('"')
+    except Exception:
+        return ""
+
+
+def _reg_delete_key(subkey):
+    import winreg
+
+    def rec(path):
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path, 0, winreg.KEY_ALL_ACCESS) as k:
+                while True:
+                    try:
+                        child = winreg.EnumKey(k, 0)
+                    except OSError:
+                        break
+                    rec(path + "\\" + child)
+        except Exception:
+            pass
+        try:
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, path)
+        except Exception:
+            pass
+
+    rec(subkey)
+
+
+def is_legacy_install(target):
+    """目录里还有旧版 FeiyuAccel.exe，或旧版卸载注册项的 InstallLocation 指向它"""
+    if not target:
+        return False
+    try:
+        if os.path.isfile(os.path.join(target, LEGACY_APP + ".exe")):
+            return True
+        loc = _reg_uninstall_location(LEGACY_APP)
+        if loc and os.path.normcase(os.path.abspath(loc)) == os.path.normcase(os.path.abspath(target)):
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def migrate_legacy_target(target):
+    """旧版自动更新会传 --dir 旧目录；识别后把安装目标切到新版目录，并记住旧目录用于收尾清理。
+    返回 (实际安装目录, 旧版目录或 None)。"""
+    if not target or not is_legacy_install(target):
+        return target, None
+    dest = default_dir()
+    try:
+        if os.path.normcase(os.path.abspath(dest)) == os.path.normcase(os.path.abspath(target)):
+            return target, target
+        return dest, target
+    except Exception:
+        return target, target
+
+
+def _schedule_old_cleanup(path):
+    try:
+        bat = os.path.join(os.environ.get("TEMP", "."), "_cloudisle_legacy_clean.bat")
+        q = str(path).replace('"', '')
+        with open(bat, "w", encoding="gbk", errors="ignore") as f:
+            f.write("@echo off\r\n")
+            f.write("ping 127.0.0.1 -n 3 >nul\r\n")
+            f.write('rd /s /q "%s" >nul 2>&1\r\n' % q)
+            f.write('del /f /q "%~f0"\r\n')
+        subprocess.Popen(["cmd", "/c", bat], creationflags=0x08000000)
+    except Exception:
+        pass
+
+
+def cleanup_legacy_install(old_dir, new_dir):
+    """旧版升级收尾：保留用户设置，删旧 exe/旧快捷方式/旧卸载项/旧自启动项，删旧目录。"""
+    log("legacy cleanup: old=%s new=%s" % (old_dir, new_dir))
+    try:
+        same = bool(old_dir) and os.path.normcase(os.path.abspath(old_dir)) == os.path.normcase(os.path.abspath(new_dir))
+    except Exception:
+        same = False
+
+    try:
+        subprocess.run(["taskkill", "/f", "/im", LEGACY_APP + ".exe"],
+                       capture_output=True, creationflags=0x08000000)
+    except Exception:
+        pass
+
+    # 1) 迁移设置文件（新版安装包不再带 settings.json，保留旧版的）
+    if old_dir and not same:
+        try:
+            osrc = os.path.join(old_dir, "data", "settings.json")
+            ndst = os.path.join(new_dir, "data", "settings.json")
+            if os.path.isfile(osrc) and not os.path.exists(ndst):
+                os.makedirs(os.path.dirname(ndst), exist_ok=True)
+                shutil.copy2(osrc, ndst)
+                log("legacy settings migrated: " + osrc)
+        except Exception as e:
+            log("legacy settings migrate failed: %s" % e)
+
+    # 2) 旧快捷方式：桌面 / 开始菜单 / 任务栏固定
+    home = os.environ.get("USERPROFILE", "")
+    appdata = os.environ.get("APPDATA", "")
+    names = (LEGACY_APP + ".lnk", LEGACY_APP_CN + ".lnk")
+    dirs = (
+        os.path.join(home, "Desktop"),
+        os.path.join(appdata, "Microsoft", "Windows", "Start Menu", "Programs"),
+        os.path.join(appdata, "Microsoft", "Internet Explorer", "Quick Launch", "User Pinned", "TaskBar"),
+    )
+    for d in dirs:
+        for n in names:
+            fp = os.path.join(d, n)
+            try:
+                if os.path.isfile(fp):
+                    os.remove(fp)
+                    log("legacy shortcut removed: " + fp)
+            except Exception as e:
+                log("legacy shortcut remove failed: %s" % e)
+
+    # 3) 自启动：旧 Run\FeiyuAccel 改为新 Run\Cloudisle
+    try:
+        import winreg
+        old_val = None
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _RUN_SUBKEY) as k:
+                old_val, _ = winreg.QueryValueEx(k, LEGACY_APP)
+        except FileNotFoundError:
+            old_val = None
+        except OSError:
+            old_val = None
+        if old_val is not None:
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, _RUN_SUBKEY) as k:
+                if str(old_val).strip():
+                    new_cmd = '"' + os.path.join(new_dir, APP + ".exe") + '" --min'
+                    winreg.SetValueEx(k, APP, 0, winreg.REG_SZ, new_cmd)
+                    log("legacy autostart migrated")
+                try:
+                    winreg.DeleteValue(k, LEGACY_APP)
+                except FileNotFoundError:
+                    pass
+    except Exception as e:
+        log("legacy autostart migrate failed: %s" % e)
+
+    # 4) 旧卸载注册项
+    _reg_delete_key(LEGACY_UNKEY)
+
+    # 5) 旧文件 / 旧目录
+    if old_dir:
+        if same:
+            try:
+                old_exe = os.path.join(new_dir, LEGACY_APP + ".exe")
+                if os.path.isfile(old_exe):
+                    os.remove(old_exe)
+            except Exception as e:
+                log("legacy exe remove failed: %s" % e)
+        else:
+            try:
+                shutil.rmtree(old_dir, ignore_errors=True)
+            except Exception:
+                pass
+            if os.path.exists(old_dir):
+                _schedule_old_cleanup(old_dir)
+                log("legacy old dir scheduled cleanup: " + old_dir)
 
 
 def payload_stats():
@@ -231,14 +408,11 @@ def dark_titlebar(win):
         u.GetParent.restype = wintypes.HWND
         u.GetParent.argtypes = [wintypes.HWND]
         base = wintypes.HWND(win.winfo_id())
-        targets = [base]
-        for f in (lambda h: u.GetAncestor(h, 2), u.GetParent):
-            try:
-                t = f(base)
-                if t and t not in targets:
-                    targets.append(t)
-            except Exception:
-                pass
+        # 只设置真正的顶层窗口（GA_ROOT）。不能把 DwmSetWindowAttribute /
+        # SetWindowTheme 套到 Tk 的内层子窗：那样标题栏背景和文字分开重绘，
+        # 白底上会出现一条黑底文字框（激活/失焦都可能有）。
+        t_root = u.GetAncestor(base, 2)
+        targets = [t_root or base]
         v = ctypes.c_int(1)
         for t in targets:
             for attr in (20, 19):
@@ -564,7 +738,7 @@ def _info_text():
 def _dbg(msg):
     try:
         import tempfile, time
-        with open(os.path.join(tempfile.gettempdir(), "feiyu_i18n.log"), "a", encoding="utf-8") as f:
+        with open(os.path.join(tempfile.gettempdir(), "cloudisle_i18n.log"), "a", encoding="utf-8") as f:
             f.write(time.strftime("%H:%M:%S ") + str(msg) + "\n")
     except Exception:
         pass
@@ -607,9 +781,9 @@ def do_uninstall():
         here = os.path.dirname(os.path.abspath(sys.executable))
     else:
         here = os.path.dirname(os.path.abspath(__file__))
-    desk = os.path.join(os.environ.get("USERPROFILE", ""), "Desktop", APP + ".lnk")
+    desk = os.path.join(os.environ.get("USERPROFILE", ""), "Desktop", APP_CN + ".lnk")
     menu = os.path.join(os.environ.get("APPDATA", ""), "Microsoft", "Windows",
-                        "Start Menu", "Programs", APP + ".lnk")
+                        "Start Menu", "Programs", APP_CN + ".lnk")
 
     def _lnk_points_here(lnk):
         """快捷方式指向本目录才删 —— 否则可能删到另一个安装的"""
@@ -648,7 +822,7 @@ def do_uninstall():
                 pass
 
     root = tk.Tk()
-    root.title(T("FeiyuAccel 免费节点加速器 卸载程序"))
+    root.title(T("云屿加速器 卸载程序"))
     root.configure(bg=BG)
     W, H = 660, 500
     sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
@@ -676,8 +850,8 @@ def do_uninstall():
         pass
     hb = tk.Frame(head, bg=BG2)
     hb.pack(side="left", pady=20)
-    tk.Label(hb, text=APP, font=("Microsoft YaHei UI", 17, "bold"),
-             fg=FG, bg=BG2).pack(anchor="w")
+    _L(hb, "云屿", font=("Microsoft YaHei UI", 17, "bold"),
+       fg=FG, bg=BG2).pack(anchor="w")
     _L(hb, T("卸载程序 · v") + VER, font=("Microsoft YaHei UI", 9),
              fg=MUTED, bg=BG2).pack(anchor="w", pady=(3, 0))
     _L(head, "卸载向导", font=("Microsoft YaHei UI", 9),
@@ -788,7 +962,7 @@ def do_uninstall():
             ui(lambda: (bar.set(94), status.configure(text=T("收尾…"))))
 
             # 5) 自删除：只处理自己 + 空目录
-            bat = os.path.join(os.environ.get("TEMP", "."), "_feiyu_uninst.bat")
+            bat = os.path.join(os.environ.get("TEMP", "."), "_cloudisle_uninst.bat")
             with open(bat, "w", encoding="gbk", errors="ignore") as f:
                 f.write("@echo off\r\n")
                 f.write("ping 127.0.0.1 -n 3 >nul\r\n")
@@ -833,11 +1007,16 @@ def do_uninstall():
 # ------------------------------------------------------------------ 安装向导
 def run_installer(initial=None, auto=False):
     _REG.clear()
+    legacy_src = None
+    if initial:
+        initial, legacy_src = migrate_legacy_target(initial)
+        if legacy_src:
+            log("legacy install detected: %s -> %s" % (legacy_src, initial))
     import tkinter as tk
     from tkinter import ttk, filedialog, messagebox
 
     root = tk.Tk()
-    root.title(T("FeiyuAccel 免费节点加速器 安装程序"))
+    root.title(T("云屿加速器 安装程序"))
     root.configure(bg=BG)
     W, H = 660, 478
     sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
@@ -864,8 +1043,8 @@ def run_installer(initial=None, auto=False):
         pass
     box = tk.Frame(head, bg=BG2)
     box.pack(side="left", pady=20)
-    tk.Label(box, text=APP, font=("Microsoft YaHei UI", 17, "bold"),
-             fg=FG, bg=BG2).pack(anchor="w")
+    _L(box, "云屿", font=("Microsoft YaHei UI", 17, "bold"),
+       fg=FG, bg=BG2).pack(anchor="w")
     global _LB_SUB
     lb_sub = tk.Label(box, text=T("免费节点一键连 · sing-box 内核 · v") + VER,
              font=("Microsoft YaHei UI", 9), fg=MUTED, bg=BG2).pack(anchor="w", pady=(3, 0))
@@ -974,17 +1153,17 @@ def run_installer(initial=None, auto=False):
             ic = os.path.join(target, APP + ".exe")
 
             if o1.get():
-                desk = os.path.join(os.environ.get("USERPROFILE", ""), "Desktop", APP + ".lnk")
+                desk = os.path.join(os.environ.get("USERPROFILE", ""), "Desktop", APP_CN + ".lnk")
                 make_shortcut(desk, exe, "", target, ic)
             menu = os.path.join(os.environ.get("APPDATA", ""), "Microsoft", "Windows",
-                                "Start Menu", "Programs", APP + ".lnk")
+                                "Start Menu", "Programs", APP_CN + ".lnk")
             make_shortcut(menu, exe, "", target, ic)
 
             ui(lambda: (bar.set(90), status.configure(text=T("注册卸载信息"))))
             # 卸载器：优先用随包的轻量版（29MB，秒开）；
             # 没有就退回复制自身（85MB，冷启动要等十几秒解包）
             try:
-                lite = res("assets/FeiyuAccel-Uninstaller.exe")
+                lite = res("assets/Cloudisle-Uninstaller.exe")
                 shutil.copy2(lite if os.path.exists(lite) else sys.executable,
                              os.path.join(target, "uninstall.exe"))
             except Exception as e:
@@ -1029,8 +1208,22 @@ def run_installer(initial=None, auto=False):
                 cancel._draw()
                 state["done"] = True
                 log("install done: " + target)
+                if legacy_src:
+                    ui(lambda: (bar.set(96), status.configure(text=T("清理旧版残留…"))))
+                    cleanup_legacy_install(legacy_src, target)
+                    log("legacy cleanup done")
                 if "--auto-finish" in sys.argv:
-                    root.after(600, finish)
+                    # 装完先问一句要不要重启新版本，不直接退
+                    def _ask_restart():
+                        from ui_kit import DarkDialog
+                        r = DarkDialog.run(
+                            root, T("安装完成"), T("新版本已安装，是否立即重启？"),
+                            kind="ask",
+                            buttons=((T("暂不重启"), False), (T("立即重启"), True)),
+                            width=420)
+                        if r:
+                            finish()
+                    root.after(600, _ask_restart)
             ui(fin)
         except Exception as e:
             msg = str(e)
@@ -1069,11 +1262,18 @@ def run_installer(initial=None, auto=False):
         log("finish exit")
 
     def start():
+        nonlocal legacy_src
         if state["running"]:
             return
         target = pathv.get().strip().rstrip("\\")
         if not target:
             return
+        target2, legacy = migrate_legacy_target(target)
+        if legacy:
+            legacy_src = legacy
+            if target2 != target:
+                target = target2
+                pathv.set(target)
         drive = os.path.splitdrive(target)[0]
         if drive and not os.path.exists(drive + "\\"):
             messagebox.showerror(APP, T("磁盘 ") + str(drive) + T(" 不存在。"))

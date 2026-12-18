@@ -17,7 +17,7 @@ opener = urllib.request.build_opener()
 if PROXY:
     opener = urllib.request.build_opener(
         urllib.request.ProxyHandler({"https": PROXY, "http": PROXY}))
-opener.addheaders = [("User-Agent", "FeiyuAccel-setup")]
+opener.addheaders = [("User-Agent", "Cloudisle-setup")]
 
 
 def progress(done, total):

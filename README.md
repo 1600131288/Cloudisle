@@ -1,6 +1,6 @@
-# FeiyuAccel
+# 云屿 Cloudisle
 
-免费节点一键连，本机客户端 + sing-box 内核，不依赖任何商业机场。
+免费节点一键连，本机客户端 + sing-box 内核。
 
 Windows 10/11，只需要 Python 3.8+，不装任何第三方库。
 
@@ -8,17 +8,17 @@ Windows 10/11，只需要 Python 3.8+，不装任何第三方库。
 
 Windows 直接装，不用配环境：
 
-**[⬇ FeiyuAccel-1.4.1-Setup.exe](https://github.com/1600131288/FeiyuAccel/releases/download/v1.4.1/FeiyuAccel-1.4.1-Setup.exe)** — 安装包，双击 → 选目录 → 装完自动建快捷方式（115 MB，内置内核、规则集与 4200+ 节点快照）
+**[⬇ Cloudisle-1.4.16-Setup.exe](https://github.com/1600131288/FeiyuAccel/releases/download/v1.4.16/Cloudisle-1.4.16-Setup.exe)** — 安装包，双击 → 选目录 → 装完自动建快捷方式（115 MB，内置内核、规则集与 5000+ 节点快照）
 
-**[⬇ FeiyuAccel-Uninstaller.exe](https://github.com/1600131288/FeiyuAccel/releases/download/v1.4.1/FeiyuAccel-Uninstaller.exe)** — 独立卸载器（29 MB，安装时已自动复制进程序目录，一般不用单独下载）
+**[⬇ Cloudisle-Uninstaller-1.4.16.exe](https://github.com/1600131288/FeiyuAccel/releases/download/v1.4.16/Cloudisle-Uninstaller-1.4.16.exe)** — 独立卸载器（30 MB，安装时已自动复制进程序目录，一般不用单独下载）
 
-静默安装：`FeiyuAccel-Setup.exe --dir "D:\FeiyuAccel"`
+静默安装：`Cloudisle-1.4.16-Setup.exe --dir "D:\Cloudisle"`
 
 ## 从源码运行
 
 ```bash
-git clone https://github.com/1600131288/FeiyuAccel.git
-cd FeiyuAccel
+git clone https://github.com/1600131288/FeiyuAccel.git Cloudisle
+cd Cloudisle
 python setup_core.py     # 下载 sing-box 内核到 core\sing-box.exe（约 80MB）
 ```
 
@@ -95,12 +95,12 @@ python setup_core.py     # 下载 sing-box 内核到 core\sing-box.exe（约 80M
 - 必须管理员运行，且 Win10 1809 以上。普通权限开不了 TUN
 
 **内核起不来**
-- `D:\FeiyuAccel\logs\sing-box.log` 看最后几行，多半是节点参数不对，删掉那个节点即可
+- `D:\Cloudisle\logs\sing-box.log` 看最后几行，多半是节点参数不对，删掉那个节点即可
 
 ## 目录
 
 ```
-D:\FeiyuAccel\
+D:\Cloudisle\
 ├── start.bat          普通启动
 ├── 管理员运行.bat      TUN 模式启动
 ├── app.py             界面（tkinter，深色主题）
@@ -121,11 +121,11 @@ D:\FeiyuAccel\
 ```bash
 pip install pyinstaller pillow
 python make_icon.py                    # 生成 assets/icon.ico
-pyinstaller --noconfirm --windowed --name FeiyuAccel --icon assets/icon.ico app.py
-# 把 core/ data/nodes.json assets/ README.md 复制进 dist/FeiyuAccel/
+pyinstaller --noconfirm --windowed --name Cloudisle --icon assets/icon.ico app.py
+# 把 core/ data/nodes.json assets/ README.md 复制进 dist/Cloudisle/
 python pack_payload.py                 # 打 payload.zip
-pyinstaller --noconfirm --onefile --windowed --name FeiyuAccel-Setup --icon assets/icon.ico \
+pyinstaller --noconfirm --onefile --windowed --name Cloudisle-1.4.15-Setup --icon assets/icon.ico \
     --add-data "payload.zip;." --add-data "assets/icon.ico;." --add-data "assets/icon.png;." installer.py
 ```
 
-生成的 `dist_setup/FeiyuAccel-Setup.exe` 就是安装包。
+生成的 `dist_setup/Cloudisle-1.4.16-Setup.exe` 就是安装包。

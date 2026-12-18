@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""生成 FeiyuAccel 图标：深蓝圆角底 + 鲸鱼尾巴 + 加速箭头"""
+"""生成 Cloudisle 图标：深蓝圆角底 + 鲸鱼尾巴 + 加速箭头"""
 import math
 import os
 from PIL import Image, ImageDraw, ImageFilter
 
-OUT = r"D:\FeiyuAccel\assets"
+OUT = r"D:\Cloudisle\assets"
 os.makedirs(OUT, exist_ok=True)
 S = 512
 SS = 4  # 超采样

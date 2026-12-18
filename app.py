@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
-FeiyuAccel —— 免费节点一键连 (sing-box 客户端)
-D:\\FeiyuAccel\\app.py
+云屿 / Cloudisle —— 免费节点一键连 (sing-box 客户端)
+D:\\Cloudisle\\app.py
 """
 import ctypes
 import json
@@ -21,6 +21,41 @@ from tkinter import ttk, simpledialog
 HERE = os.path.dirname(os.path.abspath(
     sys.executable if getattr(sys, "frozen", False) else __file__))
 sys.path.insert(0, HERE)
+
+
+def _asset_file(name):
+    """图标等资源：兼容 assets/ 与 PyInstaller 的 _internal/assets/"""
+    roots = [HERE, os.path.join(HERE, "_internal"), getattr(sys, "_MEIPASS", "") or ""]
+    for root in roots:
+        p = os.path.join(root, "assets", name)
+        if os.path.exists(p):
+            return p
+    return os.path.join(HERE, "assets", name)
+
+
+def set_window_icon(win):
+    """设置标题栏/任务栏图标，并保留多尺寸引用避免被 GC。"""
+    ico = _asset_file("icon.ico")
+    try:
+        if os.path.exists(ico):
+            win.iconbitmap(default=ico)
+    except Exception:
+        pass
+    try:
+        from PIL import Image, ImageTk
+        png = _asset_file("icon.png")
+        if os.path.exists(png):
+            base = Image.open(png).convert("RGBA")
+            keep = []
+            for n in (16, 24, 32, 48, 64):
+                im = base.resize((n, n), Image.LANCZOS)
+                keep.append(ImageTk.PhotoImage(im))
+            win._win_icons = keep
+            win.iconphoto(True, *keep)
+    except Exception:
+        pass
+
+
 import i18n
 from i18n import T
 import feiyu_core as F
@@ -29,14 +64,89 @@ try:
 except Exception:  # 托盘组件缺失时退回任务栏最小化
     Tray = None
 
-APP_VERSION = "1.4.2"
+APP_VERSION = "1.4.16"
+MIN_SPEED_MB = 0.5   # 实测低于这个值就自动换下一个候选
 GITHUB_REPO = "1600131288/FeiyuAccel"
 UPDATE_API = "https://api.github.com/repos/" + GITHUB_REPO + "/releases/latest"
 UPDATE_PAGE = "https://github.com/" + GITHUB_REPO + "/releases"
 # 更新源：空串 = GitHub 直连，其余是加速镜像（前缀式拼接）
 # 实测（国内家宽）：直连 10~12s 可通；gh-proxy.com 可代理 api 与 release 文件；
 # ghfast.top 对 api 返 403、对文件 SSL 握手失败；其余候选域名连接被拒。
-MIRRORS = ["", "https://gh-proxy.com/"]
+# 顺序有讲究：国内直连 GitHub 拉 100MB+ 基本必挂，镜像放前面先试，
+# 直连留最后当兜底（海外用户或镜像全挂时还能走）。
+MIRRORS = ["https://gh-proxy.com/", ""]
+
+
+def _proxy_matches_local(port=None):
+    """系统代理是否正指向本程序的本地端口"""
+    try:
+        on, srv = F.get_system_proxy()
+        if not on:
+            return False
+        srv = (srv or "").strip().lower()
+        ports = {int(port or F.load_settings().get("mixed_port", 7890)), 7890}
+        for p in ports:
+            if srv in (f"127.0.0.1:{p}", f"localhost:{p}"):
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def _proxy_watchdog(pid):
+    """独立守候进程：主程序被强杀/崩溃时，自动关掉残留系统代理并清理孤儿内核。"""
+    try:
+        import ctypes.wintypes as wt
+        k32 = ctypes.windll.kernel32
+        k32.OpenProcess.restype = wt.HANDLE
+        k32.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
+        h = k32.OpenProcess(0x00100000, False, int(pid))  # SYNCHRONIZE
+        if h:
+            k32.WaitForSingleObject(h, 0xFFFFFFFF)
+            k32.CloseHandle(h)
+    except Exception:
+        pass
+    try:
+        pf = os.path.join(F.DATA, "app.pid")
+        if os.path.exists(pf):
+            cur = open(pf, encoding="utf-8").read().strip()
+            if cur and cur != str(pid):
+                return  # 新实例已经接手
+    except Exception:
+        pass
+    if _proxy_matches_local():
+        try:
+            F.set_system_proxy(enable=False)
+        except Exception:
+            pass
+        try:
+            subprocess.run(["taskkill", "/F", "/IM", "sing-box.exe"],
+                           capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                           timeout=5)
+        except Exception:
+            pass
+
+
+def _start_proxy_watchdog():
+    """启动独立守候进程；主程序退出（包括被强杀）后由它兜底清理代理。"""
+    try:
+        if "--proxy-watchdog" in sys.argv:
+            return
+        pf = os.path.join(F.DATA, "app.pid")
+        os.makedirs(F.DATA, exist_ok=True)
+        with open(pf, "w", encoding="utf-8") as f:
+            f.write(str(os.getpid()))
+        if getattr(sys, "frozen", False):
+            cmd = [sys.executable, "--proxy-watchdog", str(os.getpid())]
+        else:
+            cmd = [sys.executable, os.path.join(HERE, "app.py"),
+                   "--proxy-watchdog", str(os.getpid())]
+        subprocess.Popen(cmd, cwd=HERE, close_fds=True,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL,
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except Exception:
+        pass
 
 
 def _ver_tuple(v):
@@ -62,7 +172,7 @@ def http_json(url, timeout=15):
     for use_proxy in (True, False):
         try:
             req = urllib.request.Request(url, headers={
-                "User-Agent": "FeiyuAccel/" + APP_VERSION,
+                "User-Agent": "Cloudisle/" + APP_VERSION,
                 "Accept": "application/vnd.github+json"})
             with _opener(use_proxy).open(req, timeout=timeout) as r:
                 return json.loads(r.read().decode("utf-8", "replace"))
@@ -71,7 +181,7 @@ def http_json(url, timeout=15):
     raise last
 
 
-def http_json_multi(path, timeout=12, mirrors=None):
+def http_json_multi(path, timeout=12, mirrors=None, should_stop=None):
     """并发请求直连与各镜像，返回最先成功的一个 (data, 源名)。
 
     并发而不是串行：直连单次要 10s 以上，串行会让人等两个来回。
@@ -83,7 +193,7 @@ def http_json_multi(path, timeout=12, mirrors=None):
     def _one(base):
         try:
             req = urllib.request.Request(base + path, headers={
-                "User-Agent": "FeiyuAccel/" + APP_VERSION,
+                "User-Agent": "Cloudisle/" + APP_VERSION,
                 "Accept": "application/vnd.github+json"})
             with _opener(True).open(req, timeout=timeout) as r:
                 data = json.loads(r.read().decode("utf-8", "replace"))
@@ -96,6 +206,8 @@ def http_json_multi(path, timeout=12, mirrors=None):
         threading.Thread(target=_one, args=(base,), daemon=True).start()
     deadline = time.time() + timeout + 2
     while time.time() < deadline and not box:
+        if should_stop is not None and should_stop():
+            raise IOError("更新已取消")
         time.sleep(0.1)
     if box:
         base, data = box[0]
@@ -165,6 +277,8 @@ class App:
         self._keep_sel = False
         self.speeds = {}
         self.fallback = []
+        self._slow_switches = 0
+        self._speed_job = None
         self.kernel_busy = False
         self.connected = False
         self._alive_job = None       # 探活定时器
@@ -173,9 +287,11 @@ class App:
         self.current_idx = None
         self.busy = False
         self.q = queue.Queue()
+        self._busy_update = False
+        self._cancel_update = False
         self.tray = None
 
-        root.title("FeiyuAccel")
+        root.title(T("云屿"))
         w, h = 1120, 760
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
         root.geometry(f"{w}x{h}+{(sw - w)//2}+{max(0, (sh - h)//2 - 20)}")
@@ -269,7 +385,7 @@ class App:
         root = self.root
         top = ttk.Frame(root, padding=(18, 14, 18, 6))
         top.pack(fill="x")
-        ttk.Label(top, text="FeiyuAccel", style="Title.TLabel").pack(side="left")
+        ttk.Label(top, text=T("云屿"), style="Title.TLabel").pack(side="left")
         ttk.Label(top, text="   " + T("免费节点 · 一键连"), style="Dim.TLabel").pack(side="left", pady=(6, 0))
         ttk.Label(top, text="v" + APP_VERSION, style="Dim.TLabel").pack(
             side="left", pady=(8, 0), padx=(10, 0))
@@ -277,6 +393,10 @@ class App:
         self.pill_state = uk.Pill(top, "未连接", DIM, parent_bg=BG)
         self.pill_state.pack(side="right", padx=(10, 0))
         self.lbl_state = self.pill_state
+        self.btn_cancel_update = uk.Btn(top, "取消更新", self.on_cancel_update,
+                                        kind="ghost", height=30)
+        self.btn_cancel_update.pack(side="right", padx=(0, 4))
+        self.btn_cancel_update.configure(state="disabled")
         self.btn_update = uk.Btn(top, "检查更新", self.on_check_update, kind="ghost", height=30)
         self.btn_update.pack(side="right", padx=(0, 8))
         uk.Btn(top, "重启", self.on_restart, kind="ghost", height=30).pack(side="right", padx=(0, 4))
@@ -369,6 +489,7 @@ class App:
         self.txt.tag_configure("ok", foreground=OKC)
         self.txt.tag_configure("err", foreground=BADC)
         self.txt.tag_configure("warn", foreground=WARNC)
+        self.txt.tag_configure("star", foreground="#f5c542")   # 和顶部 Star 按钮同色
         self.txt.tag_configure("hl", foreground=ACCENT)
 
         self.status = tk.Label(root, text=T("就绪"), bg=BG, fg=DIM,
@@ -420,13 +541,23 @@ class App:
                 elif kind == "delay":
                     idx, d = payload
                     self.delays[idx] = d
+                    if 0 <= idx < len(self.nodes):
+                        if d:
+                            self.nodes[idx]["_delay"] = d
+                        else:
+                            self.nodes[idx].pop("_delay", None)
                     self._update_row(idx)
                 elif kind == "speed":
                     idx, kb = payload
                     mb = round(kb / 1024.0, 2)
                     old = self.nodes[idx].get("_speed") or 0
-                    # 平滑：一次并发测速不打翻历史统计
-                    self.nodes[idx]["_speed"] = mb if old <= 0 else round(old * 0.6 + mb * 0.4, 2)
+                    # 平滑：一次并发测速不打翻历史统计。
+                    # 旧版测速算法会把快节点测成 0.0x MB/s，这俩差一个数量级时直接采信新值，
+                    # 不然新测出的 60 MB/s 会被陈年 0.04 拖成 24，再拖一轮才回过味来。
+                    if old <= 0 or (old < 0.5 <= mb):
+                        self.nodes[idx]["_speed"] = mb
+                    else:
+                        self.nodes[idx]["_speed"] = round(old * 0.6 + mb * 0.4, 2)
                     self.speeds[idx] = mb
                     self._update_row(idx)
                 elif kind == "state":
@@ -440,11 +571,28 @@ class App:
                     self.root.after(200, lambda ix=payload: self._connect_idx(ix))
                 elif kind == "smart_retry":
                     self.root.after(600, lambda: self.on_smart(auto=True))
+                elif kind == "speedcheck":
+                    kb = payload or 0
+                    mb = kb / 1024.0
+                    if not self.connected:
+                        pass
+                    elif mb >= MIN_SPEED_MB:
+                        self._log(T("当前节点实测 {:.2f} MB/s，正常").format(mb), "ok")
+                    else:
+                        self._log(T("当前节点实测 {:.2f} MB/s，低于阈值 {:.1f} MB/s，自动换下一个…").format(mb, MIN_SPEED_MB), "warn")
+                        self._auto_switch_slow()
                 elif kind == "update":
                     self._on_update_msg(payload)
         except queue.Empty:
             pass
-        self.root.after(150, self._drain)
+        except Exception:
+            import traceback
+            traceback.print_exc()
+        finally:
+            try:
+                self.root.after(150, self._drain)
+            except Exception:
+                pass
 
     # -------------------------------------------------------------- 列表
     def _row_cells(self, idx):
@@ -555,18 +703,51 @@ class App:
     def on_paste(self):
         win = tk.Toplevel(self.root)
         win.title(T("粘贴分享链接 / 订阅内容"))
-        win.geometry("680x420")
+        win.geometry("700x460")
         win.configure(bg=BG)
-        t = tk.Text(win, bg=PANEL2, fg=FG, insertbackground=FG, relief="flat",
-                    font=("Consolas", 9), padx=10, pady=10)
-        t.pack(fill="both", expand=True, padx=12, pady=12)
-        t.insert("1.0", "")
+        win.transient(self.root)
 
-        def ok():
+        head = tk.Frame(win, bg=BG)
+        head.pack(fill="x", padx=14, pady=(12, 0))
+        tk.Label(head, text=T("一行一个：vmess:// vless:// ss:// trojan:// 或订阅地址"),
+                 bg=BG, fg=DIM, font=("Microsoft YaHei UI", 9)).pack(side="left")
+
+        # Text 默认贴 BG 一样是黑的，看不出是输入框。给一档浅底 + 细边框，
+        # 空的时候再压一行灰字当占位。
+        box = tk.Frame(win, bg=BORDER, padx=1, pady=1)
+        box.pack(fill="both", expand=True, padx=14, pady=(8, 0))
+        t = tk.Text(box, bg="#151b26", fg=FG, insertbackground=FG, relief="flat",
+                    font=("Consolas", 9), padx=10, pady=10, undo=True,
+                    selectbackground="#2b4f7a")
+        t.pack(fill="both", expand=True)
+
+        PH = T("在这里粘贴，Ctrl+V")
+        t.insert("1.0", PH)
+        t.configure(fg=DIM)
+
+        def clear_ph(_=None):
+            if t.get("1.0", "end-1c") == PH:
+                t.delete("1.0", "end")
+                t.configure(fg=FG)
+
+        def put_ph(_=None):
+            if not t.get("1.0", "end-1c").strip():
+                t.insert("1.0", PH)
+                t.configure(fg=DIM)
+
+        t.bind("<FocusIn>", clear_ph)
+        t.bind("<FocusOut>", put_ph)
+        t.bind("<Button-1>", clear_ph)
+        t.focus_set()
+        clear_ph()
+
+        def ok(_=None):
             txt = t.get("1.0", "end")
+            if txt.strip() == PH:
+                txt = ""
             objs = F.parse_subscription(txt)
             if not objs:
-                messagebox.showwarning("没解析到", "内容里没有可识别的节点")
+                messagebox.showwarning(T("没解析到"), T("内容里没有可识别的节点"))
                 return
             added = F.add_nodes(objs, self.nodes)
             F.save_nodes(self.nodes)
@@ -574,9 +755,24 @@ class App:
             self.refresh_tree()
             win.destroy()
 
-        bf = ttk.Frame(win, padding=(12, 0, 12, 12))
-        bf.pack(fill="x")
-        ttk.Button(bf, text=T("导入"), style="Accent.TButton", command=ok).pack(side="right")
+        def from_clip():
+            try:
+                data = self.root.clipboard_get()
+            except Exception:
+                data = ""
+            if not data.strip():
+                self._set_status(T("剪贴板是空的"))
+                return
+            t.delete("1.0", "end")
+            t.insert("1.0", data)
+            t.configure(fg=FG)
+
+        bf = tk.Frame(win, bg=BG)
+        bf.pack(fill="x", padx=14, pady=12)
+        uk.Btn(bf, T("导入"), ok, kind="primary", width=110, height=34).pack(side="right")
+        uk.Btn(bf, T("取消"), win.destroy, kind="secondary", width=90, height=34).pack(side="right", padx=(0, 8))
+        uk.Btn(bf, T("从剪贴板读"), from_clip, kind="secondary", width=130, height=34).pack(side="left")
+        win.bind("<Control-Return>", ok)
 
     def on_fetch_free(self):
         if self.busy:
@@ -616,7 +812,7 @@ class App:
 
                 try:
                     F.batch_test(subset, on_result=on_res,
-                                 concurrency=8, timeout_ms=5000)
+                                 concurrency=10, timeout_ms=7000)
                 except Exception as e:
                     self._log(T("自动测活出错: {}").format(e), "err")
                 self._log(T("测活完成: {} 个里 {} 个能连").format(top_n, alive['n']), "ok")
@@ -652,6 +848,7 @@ class App:
             self._log("正在忙，等一下", "warn")
             return
         self.busy = True
+        self._slow_switches = 0
         node = self.nodes[idx]
         self.q.put(("state", (False, "连接中…")))
         self._set_status("正在启动内核…")
@@ -693,14 +890,19 @@ class App:
                     self.q.put(("ip", f"{j.get('country','?')} · {j.get('query','?')}"))
                     self._log(T("出口 IP: {} ({} / {})").format(j.get('query'), j.get('country'), j.get('isp')), "ok")
                 else:
-                    self._log(T("出口检测失败（节点可能不通）: {}").format(err), "warn")
-                    nxt = self.fallback.pop(0) if self.fallback else None
-                    if nxt is not None and nxt < len(self.nodes):
-                        self._log("自动切换到备用节点: "
-                                  + F.clean_name(self.nodes[nxt].get("_name", "")), "warn")
-                        self.q.put(("retry", nxt))
+                    # 502/503 是查 IP 的服务挂了，跟节点通不通没关系 —— 别乱切
+                    if isinstance(err, F.ProbeUnavailable):
+                        self._log(T("出口检测服务暂时不可用（{}），按已连接处理").format(err), "warn")
+                        self._set_status("已连接（出口未知）")
                     else:
-                        self._set_status("这个节点不通，手动换一个")
+                        self._log(T("出口检测失败（节点可能不通）: {}").format(err), "warn")
+                        nxt = self.fallback.pop(0) if self.fallback else None
+                        if nxt is not None and nxt < len(self.nodes):
+                            self._log("自动切换到备用节点: "
+                                      + F.clean_name(self.nodes[nxt].get("_name", "")), "warn")
+                            self.q.put(("retry", nxt))
+                        else:
+                            self._set_status("这个节点不通，手动换一个")
             except Exception as e:
                 self._log(T("连接异常: {}").format(e), "err")
                 self.q.put(("state", (False, "出错")))
@@ -722,8 +924,15 @@ class App:
                 pass
             self._alive_job = None
         self._fail_streak = 0
+        if self._speed_job:
+            try:
+                self.root.after_cancel(self._speed_job)
+            except Exception:
+                pass
+            self._speed_job = None
         if connected:
             self._alive_job = self.root.after(20000, self._watch_alive)
+            self._speed_job = self.root.after(30000, self._check_connected_speed)
 
     # ---------------------------------------------------------- 自动换节点
     def _watch_alive(self):
@@ -736,9 +945,12 @@ class App:
             return
 
         def work():
+            # test_delay 返回的是 (延迟, 错误) 二元组，之前直接把整组塞进队列，
+            # 日志就打成了「延迟 (949, None) ms」这种鬼样子
             d = 0
             try:
-                d = F.test_delay("proxy", timeout=6000)
+                delay, err = F.test_delay("proxy", timeout=6000)
+                d = delay if (delay and not err) else 0
             except Exception:
                 d = 0
             self.q.put(("alive", d))
@@ -753,6 +965,34 @@ class App:
             self._ban[cur] = time.time()
         self._log("当前节点已失效，自动换一个…", "warn")
         self.on_smart(auto=True)
+
+    def _check_connected_speed(self):
+        """连上后隔 30 秒实测一次真实下载速度，低于阈值就换下一个候选"""
+        self._speed_job = None
+        if not self.connected or self.busy:
+            return
+        if self._slow_switches >= 3:
+            return
+        port = int(self.settings.get("mixed_port", 7890))
+        def work():
+            try:
+                kb = F._download_kbs(port, seconds=3, max_bytes=3 * 1024 * 1024)
+            except Exception:
+                kb = 0
+            self.q.put(("speedcheck", kb))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _auto_switch_slow(self):
+        """实测速度低于阈值：不拉黑当前节点（免费节点可能一时慢），直接试下一个候选"""
+        if self.busy or not self.connected:
+            return
+        self._slow_switches += 1
+        nxt = self.fallback.pop(0) if self.fallback else None
+        if nxt is None or nxt >= len(self.nodes):
+            self._log("没有更多备用节点了，先凑合用当前这个", "warn")
+            return
+        self._log(T("自动换个试试: {}").format(F.clean_name(self.nodes[nxt].get("_name", ""))), "warn")
+        self._connect_idx(nxt)
 
     def _route_score(self, i):
         """选路打分：带宽优先，但延迟太高的往下压。
@@ -823,7 +1063,7 @@ class App:
         """打开仓库页 —— 点赞得在网页上点，客户端没法替用户点"""
         try:
             webbrowser.open(self.GITHUB_URL)
-            self._log(T("已在浏览器打开项目主页，点右上角的 Star 就行"), "ok")
+            self._log(T("已在浏览器打开项目主页，点右上角的 Star 就行"), "star")
         except Exception as e:
             messagebox.showwarning(T("打不开浏览器"), self.GITHUB_URL + "\n\n" + str(e))
 
@@ -845,7 +1085,7 @@ class App:
         w.resizable(False, False)
         w.transient(self.root)
         try:
-            w.iconbitmap(default=os.path.join(HERE, "assets", "icon.ico"))
+            set_window_icon(w)
         except Exception:
             pass
 
@@ -1063,7 +1303,7 @@ class App:
                 cnt["ok" if d else "bad"] += 1
 
             try:
-                F.batch_test(subset, on_result=on_res, concurrency=12, timeout_ms=5000)
+                F.batch_test(subset, on_result=on_res, concurrency=16, timeout_ms=7000)
             except Exception as e:
                 self._log(T("批量测速出错: {}").format(e), "err")
             self._log(T("测速完成: 可用 {} / 不通 {}").format(cnt['ok'], cnt['bad']), "ok")
@@ -1096,14 +1336,23 @@ class App:
             now = time.time()
             alive = [i for i in range(len(self.nodes))
                      if now - self._ban.get(self.nodes[i].get("_id") or "", 0) > 600]
-            rated = [i for i in alive if self._speed_of(i) >= 0.15]
+            # 只要测过速的（>0）就进历史优先池；旧版测速会把快节点记成 0.04，
+            # 之前卡 >=0.10 的硬门槛等于把真快节点永久踢出候选，越选越慢。
+            rated = [i for i in alive if self._speed_of(i) > 0]
             rated.sort(key=lambda i: -self._route_score(i))
-            pool = rated[:20]
-            if len(pool) < 6:
-                for i in sorted(range(len(self.nodes)), key=lambda i: proto_rank(self.nodes[i])):
-                    if i not in pool:
-                        pool.append(i)
-                    if len(pool) >= 18:
+            pool = rated[:16]
+            # 不管够不够都补到 24 个 —— 历史速度没测过的也要拉进来测延迟，
+            # 先按历史延迟优先补（上次测过 200ms 的比没测过的强），
+            # 不然第一次没测到的好节点永远进不了决赛（原来只在 pool<6 时才补）。
+            if len(pool) < 24:
+                def _fill_key(i):
+                    dl = self.delays.get(i)
+                    if dl is None:
+                        dl = self.nodes[i].get("_delay")
+                    return (dl is None, dl or 99999, -self._route_score(i))
+                for i in sorted((i for i in alive if i not in pool), key=_fill_key):
+                    pool.append(i)
+                    if len(pool) >= 24:
                         break
             pool = pool[:24]
             self._log(T("候选 {} 个（历史带宽优先），先测延迟…").format(len(pool)), "hl")
@@ -1113,7 +1362,7 @@ class App:
                 self.q.put(("delay", (pool[k], d if d else 0)))
 
             try:
-                res = F.batch_test(subset, on_result=on_res, concurrency=12, timeout_ms=4000)
+                res = F.batch_test(subset, on_result=on_res, concurrency=20, timeout_ms=8000)
             except Exception as e:
                 self._log(T("测速失败: {}").format(e), "err")
                 res = {}
@@ -1179,9 +1428,17 @@ class App:
                 self._log(T("测了 {} 个都没通，再点一次「获取免费节点」换一批").format(tried), "err")
                 self._set_status("没有可用节点")
                 return
-            _, idx, d, mb = ranked[0]
-            # 备用队列：主节点不通时自动往下试
-            self.fallback = [r[1] for r in ranked[1:]]
+            good = [r for r in ranked if r[3] >= MIN_SPEED_MB]
+            if good:
+                _, idx, d, mb = good[0]
+                if len(good) < len(ranked):
+                    self._log(T("跳过 {} 个低于 {:.1f} MB/s 的慢节点").format(len(ranked) - len(good), MIN_SPEED_MB), "hl")
+            else:
+                _, idx, d, mb = ranked[0]
+                self._log(T("候选节点都低于 {:.1f} MB/s，先用最快的").format(MIN_SPEED_MB), "warn")
+            # 备用队列：主节点不通或实测太慢时自动往下试
+            self.fallback = [r[1] for r in ranked if r[1] != idx]
+            self._slow_switches = 0
             self.q.put(("speed", (idx, mb * 1024)))
             F.save_nodes(self.nodes)
             self._log(f"选定: {F.clean_name(self.nodes[idx].get('_name',''))}  "
@@ -1194,8 +1451,8 @@ class App:
     def _fix_stale_proxy(self):
         """上次被强杀会留下系统代理，导致整机上不了网，启动时自动擦掉"""
         try:
-            on, srv = F.get_system_proxy()
-            if on and "127.0.0.1:7890" in (srv or "") and not self.kernel.port_busy(7890):
+            port = int(self.settings.get("mixed_port", 7890))
+            if _proxy_matches_local(port) and not self.kernel.port_busy(port):
                 F.set_system_proxy(enable=False)
                 self._log("检测到上次残留的系统代理，已自动关掉", "warn")
         except Exception:
@@ -1263,9 +1520,25 @@ class App:
         if getattr(self, "_busy_update", False):
             return
         self._busy_update = True
+        self._cancel_update = False
         self.btn_update.configure(text=T("检查中…"), state="disabled")
+        self.btn_cancel_update.configure(text=T("取消更新"), state="normal")
         self._set_status("正在检查更新…")
         threading.Thread(target=self._check_update_worker, args=(True,), daemon=True).start()
+
+    def on_cancel_update(self):
+        if not getattr(self, "_busy_update", False):
+            return
+        self._cancel_update = True
+        self.btn_cancel_update.configure(text=T("正在取消…"), state="disabled")
+        self._set_status("正在取消更新…")
+        self._log("正在取消更新…", "warn")
+
+    def _set_update_idle(self):
+        self._busy_update = False
+        self._cancel_update = False
+        self.btn_update.configure(text=T("检查更新"), state="normal")
+        self.btn_cancel_update.configure(text=T("取消更新"), state="disabled")
 
     def _update_sources(self):
         """按设置返回本次要用的源列表：空串=GitHub 直连"""
@@ -1279,13 +1552,21 @@ class App:
 
     def _check_update_worker(self, manual):
         try:
-            data, src = http_json_multi(UPDATE_API, timeout=14,
-                                        mirrors=self._update_sources())
+            data, src = http_json_multi(
+                UPDATE_API, timeout=14, mirrors=self._update_sources(),
+                should_stop=lambda: getattr(self, "_cancel_update", False))
             if src != "GitHub 直连":
                 self.q.put(("log", (T("更新检查走镜像：") + src, "dim")))
         except Exception as e:
             if manual:
-                self.q.put(("update", ("err", str(e))))
+                if getattr(self, "_cancel_update", False):
+                    self.q.put(("update", ("cancelled", None)))
+                else:
+                    self.q.put(("update", ("err", str(e))))
+            return
+        if getattr(self, "_cancel_update", False):
+            if manual:
+                self.q.put(("update", ("cancelled", None)))
             return
         tag = str(data.get("tag_name", "")).lstrip("vV") or "0"
         if not is_newer(tag, APP_VERSION):
@@ -1302,9 +1583,26 @@ class App:
 
     def _on_update_msg(self, payload):
         kind = payload[0]
+        if kind == "btntext":
+            # 下载线程每 2% 推一次百分比，只改按钮文字，不碰其它控件
+            try:
+                self.btn_update.configure(text=T("更新 %s") % payload[1] if "%s" in T("更新 %s")
+                                          else "更新 " + payload[1], state="disabled")
+            except Exception:
+                pass
+            return
+        if kind == "dlcancel":
+            self._set_update_idle()
+            self._set_status("已取消更新")
+            self._log("已取消更新", "warn")
+            return
+        if kind == "cancelled":
+            self._set_update_idle()
+            self._set_status("已取消更新")
+            self._log("已取消更新", "warn")
+            return
         if kind == "err":
-            self._busy_update = False
-            self.btn_update.configure(text=T("检查更新"), state="normal")
+            self._set_update_idle()
             self._set_status("检查更新失败，网络不通")
             self._log("检查更新失败: " + str(payload[1]), "err")
             mode = self.settings.get("update_source") or "auto"
@@ -1319,8 +1617,7 @@ class App:
             return
         if kind == "latest":
             manual = payload[1]
-            self._busy_update = False
-            self.btn_update.configure(text=T("检查更新"), state="normal")
+            self._set_update_idle()
             self._set_status(T("已是最新版本 v") + APP_VERSION)
             if manual:
                 self._log(T("已是最新版本 v") + APP_VERSION, "ok")
@@ -1329,6 +1626,8 @@ class App:
         if kind == "new":
             info = payload[1]
             self._busy_update = False
+            self._cancel_update = False
+            self.btn_cancel_update.configure(text=T("取消更新"), state="disabled")
             self.btn_update.configure(text=T("更新到 v") + info["tag"], state="normal")
             self._set_status("发现新版本 v" + info["tag"])
             self._log("发现新版本 v" + info["tag"] + "（当前 v" + APP_VERSION + "）", "hl")
@@ -1340,8 +1639,7 @@ class App:
                     self._start_update(info)
             return
         if kind == "dlerr":
-            self._busy_update = False
-            self.btn_update.configure(text=T("检查更新"), state="normal")
+            self._set_update_idle()
             self._set_status("下载失败")
             self._log("下载失败: " + str(payload[1]), "err")
             messagebox.showerror("下载失败", str(payload[1]))
@@ -1349,6 +1647,8 @@ class App:
         if kind == "ready":
             info, dest = payload[1]
             self._busy_update = False
+            self._cancel_update = False
+            self.btn_cancel_update.configure(text=T("取消更新"), state="disabled")
             if not messagebox.askyesno(
                     "安装更新",
                     "安装包下载完成。\n\n点「是」后程序关闭并自动安装，装完自动打开新版本。"):
@@ -1369,46 +1669,77 @@ class App:
                 self._log("打开下载页失败: " + str(e), "err")
             return
         self._busy_update = True
+        self._cancel_update = False
         self.btn_update.configure(text=T("下载中…"), state="disabled")
+        self.btn_cancel_update.configure(text=T("取消更新"), state="normal")
         threading.Thread(target=self._download_update, args=(info,), daemon=True).start()
 
     def _download_update(self, info):
         setup = info["setup"]
         url = setup.get("browser_download_url") or ""
-        name = setup.get("name") or ("FeiyuAccel-" + info["tag"] + "-Setup.exe")
+        name = setup.get("name") or ("Cloudisle-" + info["tag"] + "-Setup.exe")
         dest = os.path.join(os.environ.get("TEMP") or HERE, name)
         self._set_status(T("开始下载 {}").format(name))
         self._log(T("开始下载 {}").format(name), "hl")
         expect = int(setup.get("size") or 0)
         last_err = None
+
+        def gave_up():
+            return getattr(self, "_cancel_update", False)
+
         for base in self._update_sources():
-          for use_proxy in ((True,) if base else (True, False)):
-            try:
-                url2 = base + url
-                req = urllib.request.Request(url2, headers={"User-Agent": "FeiyuAccel"})
-                with _opener(use_proxy).open(req, timeout=30) as r, open(dest, "wb") as f:
-                    total = int(r.headers.get("Content-Length") or expect or 0)
+            if gave_up():
+                break
+            for use_proxy in ((True,) if base else (True, False)):
+                if gave_up():
+                    break
+                try:
+                    url2 = base + url
+                    req = urllib.request.Request(url2, headers={"User-Agent": "Cloudisle"})
+                    t0 = time.time()
                     got = 0
                     mark = 0
-                    while True:
-                        buf = r.read(262144)
-                        if not buf:
-                            break
-                        f.write(buf)
-                        got += len(buf)
-                        if total and got - mark >= max(total // 10, 1):
-                            mark = got
-                            self._set_status("下载中 %d%%" % (got * 100 // total))
-                size = os.path.getsize(dest)
-                if size < 1024 or (expect and size < expect * 0.9):
-                    raise IOError("下载不完整（%d 字节）" % size)
-                self._log("下载完成（%.1f MB，源：%s）"
-                          % (size / 1048576.0, base or "GitHub 直连"), "ok")
-                self.q.put(("update", ("ready", (info, dest))))
-                return
-            except Exception as e:
-                last_err = e
-                self._log("%s 下载失败: %s" % (base or "GitHub 直连", e), "warn")
+                    stalled = 0
+                    with _opener(use_proxy).open(req, timeout=8) as r, open(dest, "wb") as f:
+                        total = int(r.headers.get("Content-Length") or expect or 0)
+                        reader = getattr(r, "read1", r.read)
+                        while True:
+                            if gave_up():
+                                raise IOError("用户取消")
+                            buf = reader(65536)
+                            if not buf:
+                                break
+                            f.write(buf)
+                            got += len(buf)
+                            stalled = 0
+                            # 每 512KB 或 2% 刷一次，别等 10% —— 慢的时候 10% 要等几分钟
+                            step = max(min(total // 50, 512 * 1024), 64 * 1024) if total else 512 * 1024
+                            if got - mark >= step:
+                                mark = got
+                                dt = max(time.time() - t0, 0.1)
+                                speed = got / dt / 1048576.0
+                                if total:
+                                    pct = got * 100 // total
+                                    self._set_status(
+                                        "下载中 %d%%（%.1f/%.1f MB，%.2f MB/s）"
+                                        % (pct, got / 1048576.0, total / 1048576.0, speed))
+                                    self.q.put(("btntext", ("更新 %d%%" % pct,)))
+                                else:
+                                    self._set_status("下载中 %.1f MB（%.2f MB/s）"
+                                                     % (got / 1048576.0, speed))
+                    size = os.path.getsize(dest)
+                    if size < 1024 or (expect and size < expect * 0.9):
+                        raise IOError("下载不完整（%d 字节）" % size)
+                    self._log("下载完成（%.1f MB，源：%s）"
+                              % (size / 1048576.0, base or "GitHub 直连"), "ok")
+                    self.q.put(("update", ("ready", (info, dest))))
+                    return
+                except Exception as e:
+                    last_err = e
+                    if gave_up():
+                        self.q.put(("update", ("dlcancel", None)))
+                        return
+                    self._log("%s 下载失败: %s" % (base or "GitHub 直连", e), "warn")
         self.q.put(("update", ("dlerr", str(last_err))))
 
     def _apply_update(self, setup_path):
@@ -1445,12 +1776,7 @@ class App:
                     self.tray.hide()
                 except Exception:
                     pass
-            if self.connected:
-                self.kernel.stop()
-                try:
-                    F.set_system_proxy(enable=False)
-                except Exception:
-                    pass
+            self._stop_all()
         finally:
             self.root.destroy()
 
@@ -1460,8 +1786,8 @@ class App:
             return False
         if self.tray is None:
             try:
-                ico = os.path.join(HERE, "assets", "icon.ico")
-                self.tray = Tray(sys.executable, "FeiyuAccel · 双击显示",
+                ico = _asset_file("icon.ico")
+                self.tray = Tray(sys.executable, T("云屿 · 双击显示"),
                                  self._restore_from_tray, self._quit_from_tray,
                                  icon_path=ico)
             except Exception:
@@ -1486,7 +1812,7 @@ class App:
                 pass
             self._log("托盘图标没起来，已最小化到任务栏", "err")
             return
-        self._log("已缩到右下角托盘，点鲸鱼图标回来，右键可以退出", "hl")
+        self._log(T("已缩到右下角托盘，点纸飞机图标回来，右键可以退出"), "hl")
 
     def _restore_from_tray(self):
         """从托盘点回来，同时把托盘图标摘掉，避免任务栏和托盘各一份"""
@@ -1510,14 +1836,16 @@ class App:
 
 def main():
     if not os.path.exists(F.CORE):
-        ctypes.windll.user32.MessageBoxW(0, "找不到 core\\sing-box.exe。\n\n请运行 setup_core.py 自动下载内核，\n或手动把 sing-box.exe 放进 core 目录。", "FeiyuAccel", 0x10)
+        ctypes.windll.user32.MessageBoxW(0, "找不到 core\\sing-box.exe。\n\n请运行 setup_core.py 自动下载内核，\n或手动把 sing-box.exe 放进 core 目录。", "云屿", 0x10)
         return
+    _start_proxy_watchdog()
     root = tk.Tk()
     try:
-        ico = os.path.join(HERE, "assets", "icon.ico")
+        ico = _asset_file("icon.ico")
         if not os.path.exists(ico):
             ico = os.path.join(HERE, "core", "sing-box.exe")
         root.iconbitmap(default=ico)
+        set_window_icon(root)
     except Exception:
         pass
     app = App(root)
@@ -1552,4 +1880,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) >= 3 and sys.argv[1] == "--proxy-watchdog":
+        _proxy_watchdog(sys.argv[2])
+    else:
+        main()

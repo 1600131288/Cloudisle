@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-FeiyuAccel 核心模块
+云屿 / Cloudisle 核心模块
 - 分享链接 / 订阅解析（vmess / vless / trojan / ss / hysteria2 / tuic / socks / http）
 - sing-box 配置生成
 - 内核进程管理
@@ -18,6 +18,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import uuid as _uuid
@@ -933,17 +934,44 @@ def batch_test(nodes, clash_port=9099, listen_port=7899, timeout_ms=5000,
             pass
 
 
+class ProbeUnavailable(Exception):
+    """检测服务本身挂了（5xx / 超时），不代表节点有问题"""
+
+
 def local_ip_via_proxy(port=7890):
-    """用本地代理请求 IP 查询，验证是否真的出去了"""
+    """用本地代理请求出口 IP。返回 (dict, err)。
+    err 是 ProbeUnavailable 时调用方不该判定节点失效 —— 换一家服务再试就是了。"""
     proxy = f"http://127.0.0.1:{port}"
     opener = urllib.request.build_opener(
         urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
-    try:
-        with opener.open("http://ip-api.com/json/?fields=query,country,isp", timeout=12) as r:
-            j = json.loads(r.read().decode())
-        return j, None
-    except Exception as e:
-        return None, str(e)
+
+    last = ""
+    for url in ("http://ip-api.com/json/?fields=query,country,isp",
+                "http://ip-api.com/json/?fields=query,country,isp&lang=zh-CN",
+                "https://ipinfo.io/json",
+                "http://ifconfig.me/ip"):
+        try:
+            with opener.open(url, timeout=10) as r:
+                body = r.read().decode("utf-8", "replace")
+            body = body.strip()
+            if body.startswith("{"):
+                j = json.loads(body)
+                q = j.get("query") or j.get("ip") or ""
+                if q:
+                    return {"query": q,
+                            "country": j.get("country") or j.get("country_name") or "?",
+                            "isp": j.get("isp") or j.get("org") or "-"}, None
+            elif re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", body):
+                return {"query": body, "country": "?", "isp": "-"}, None
+            last = f"{url.split('/')[2]} 返回异常"
+        except urllib.error.HTTPError as e:
+            # 5xx = 对方服务的问题，不是节点不通
+            last = f"{url.split('/')[2]} HTTP {e.code}"
+            continue
+        except Exception as e:
+            last = f"{url.split('/')[2]} {type(e).__name__}"
+            continue
+    return None, ProbeUnavailable(last or "检测服务均不可用")
 
 
 # ---------------------------------------------------------------- 带宽测速
@@ -952,48 +980,55 @@ SPEED_PATH = "/linux/direct/google-chrome-stable_current_amd64.deb"
 SPEED_BASE_PORT = 8300
 
 
-def _download_kbs(port, seconds=4, host=SPEED_HOST, path=SPEED_PATH):
-    """走本地代理端口下载，返回 KB/s"""
-    total = [0]
-    stop = threading.Event()
-
-    def worker():
-        try:
-            s = socket.create_connection(("127.0.0.1", port), timeout=8)
-            s.settimeout(8)
-            s.sendall((f"CONNECT {host}:443 HTTP/1.1\r\nHost: {host}\r\n\r\n").encode())
-            buf = b""
-            while b"\r\n\r\n" not in buf:
-                d = s.recv(4096)
+def _download_kbs(port, seconds=4, host=SPEED_HOST, path=SPEED_PATH,
+                  max_bytes=12 * 1024 * 1024):
+    """走本地代理端口下载，返回 KB/s。
+    用 urllib 标准代理协议（HTTPS 走 CONNECT），比手写 CONNECT 隧道稳：
+    手写版经常被免费节点中途 reset，把能跑的节点测成 0。
+    只读 max_bytes 就停 —— 免费节点流量金贵，测一次别把 151 MB 全下完，
+    既拖时间又容易被服务端限速。"""
+    proxy = f"http://127.0.0.1:{port}"
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
+    req = urllib.request.Request(
+        f"https://{host}{path}",
+        headers={"User-Agent": "Mozilla/5.0", "Connection": "close"})
+    total = 0
+    first = 0.0
+    last = 0.0
+    finished = False
+    try:
+        with opener.open(req, timeout=max(6, seconds + 4)) as r:
+            while True:
+                d = r.read(65536)
                 if not d:
-                    return
-                buf += d
-            if b" 200 " not in buf.split(b"\r\n")[0]:
-                return
-            ss = ssl.create_default_context().wrap_socket(s, server_hostname=host)
-            ss.sendall((f"GET {path} HTTP/1.1\r\nHost: {host}\r\n"
-                        "User-Agent: Mozilla/5.0\r\nConnection: keep-alive\r\n\r\n").encode())
-            while not stop.is_set():
-                d = ss.recv(65536)
-                if not d:
+                    finished = True
                     break
-                total[0] += len(d)
-            ss.close()
-        except Exception:
-            return
-
-    th = threading.Thread(target=worker, daemon=True)
-    th.start()
-    time.sleep(min(2.0, max(1.0, seconds * 0.45)))
-    base = total[0]
-    t0 = time.time()
-    time.sleep(seconds)
-    got = total[0] - base
-    dt = max(time.time() - t0, 0.001)
-    stop.set()
-    time.sleep(0.2)
-    return got / 1024.0 / dt
-
+                t = time.time()
+                if first == 0.0:
+                    first = t
+                total += len(d)
+                last = t
+                if total >= max_bytes:
+                    finished = True
+                    break
+                if first and t - first > seconds:
+                    break
+    except Exception:
+        pass
+    if total < 65536 or first == 0.0:
+        return 0.0
+    if finished and total >= max_bytes and last > first:
+        # 下满了 max_bytes 才算正常测完：用真实耗时
+        dt = last - first
+    elif finished and total >= 2 * 1024 * 1024 and last > first:
+        dt = last - first
+    elif finished:
+        # 刚下几十 KB 就被对端掐了：别把这一小段的突发速度当带宽
+        dt = max(seconds, time.time() - first, 0.001)
+    else:
+        dt = max(time.time() - first, 0.001)
+    return total / 1024.0 / max(dt, 0.001)
 
 def test_speed(nodes, seconds=4, threads=2, concurrency=3, on_result=None):
     """一次启动内核，对多个节点并发测带宽。返回 {索引: KB/s}"""
@@ -1073,7 +1108,7 @@ def test_speed(nodes, seconds=4, threads=2, concurrency=3, on_result=None):
 _RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
 
-def autostart_enabled(app_name="FeiyuAccel"):
+def autostart_enabled(app_name="Cloudisle"):
     import winreg
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _RUN_KEY) as k:
@@ -1083,7 +1118,7 @@ def autostart_enabled(app_name="FeiyuAccel"):
         return False
 
 
-def set_autostart(enable, cmd="", app_name="FeiyuAccel"):
+def set_autostart(enable, cmd="", app_name="Cloudisle"):
     """写/删 HKCU Run 项，不需要管理员权限"""
     import winreg
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, _RUN_KEY) as k:

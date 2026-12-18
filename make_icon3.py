@@ -10,7 +10,7 @@ import struct
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
-OUT = r"D:\FeiyuAccel\assets"
+OUT = r"D:\Cloudisle\assets"
 SS = 8  # 超采样倍数
 
 DEEP_TOP = (10, 22, 48)

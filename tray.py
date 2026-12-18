@@ -2,7 +2,7 @@
 """Windows 系统托盘图标，纯 ctypes，不依赖第三方库。
 
 用法：
-    tray = Tray(icon_source, "FeiyuAccel", on_show, on_exit)
+    tray = Tray(icon_source, "Cloudisle", on_show, on_exit)
     tray.show()     # 加图标
     tray.hide()     # 去图标
 """
@@ -111,7 +111,7 @@ class Tray:
     def __init__(self, exe_path, tip, on_show, on_exit, icon_path=None):
         self._exe = exe_path
         self._icon_path = icon_path
-        self._tip = (tip or "FeiyuAccel")[:120]
+        self._tip = (tip or "Cloudisle")[:120]
         self._on_show = on_show
         self._on_exit = on_exit
         self._hwnd = None
@@ -119,7 +119,7 @@ class Tray:
         self._proc = None
         self._nid = None
         self._shown = False
-        self._cls = "FeiyuAccelTrayWnd"
+        self._cls = "CloudisleTrayWnd"
 
     # ---------------------------------------------------------------- 内部
     def _wndproc(self, hwnd, msg, wparam, lparam):
@@ -150,12 +150,16 @@ class Tray:
             pass
 
     def _popup(self):
+        try:
+            from i18n import T as _T
+        except Exception:
+            _T = lambda x: x
         hmenu = user32.CreatePopupMenu()
         if not hmenu:
             return
-        user32.AppendMenuW(hmenu, MF_STRING, ID_SHOW, "显示主窗口")
+        user32.AppendMenuW(hmenu, MF_STRING, ID_SHOW, _T("显示主窗口"))
         user32.AppendMenuW(hmenu, MF_SEPARATOR, 0, None)
-        user32.AppendMenuW(hmenu, MF_STRING, ID_EXIT, "退出 FeiyuAccel")
+        user32.AppendMenuW(hmenu, MF_STRING, ID_EXIT, _T("退出 云屿"))
         pt = wintypes.POINT()
         user32.GetCursorPos(ctypes.byref(pt))
         user32.SetForegroundWindow(self._hwnd)
@@ -177,7 +181,7 @@ class Tray:
         wc.lpszClassName = self._cls
         user32.RegisterClassW(ctypes.byref(wc))
         self._hwnd = user32.CreateWindowExW(
-            0, self._cls, "FeiyuAccelTray", 0, 0, 0, 0, 0, None, None, hinst, None)
+            0, self._cls, "CloudisleTray", 0, 0, 0, 0, 0, None, None, hinst, None)
         return bool(self._hwnd)
 
     def _load_icon(self):

@@ -368,7 +368,20 @@ class DarkDialog(tk.Toplevel):
         try:
             self.transient(parent)
             self.grab_set()
+            # 从后台线程/延时检测弹出的模态框如果不置顶，会被别的窗口盖住，
+            # 主界面又被 grab_set 锁住，看起来就是“整软件卡死”。
+            self.lift()
+            self.attributes("-topmost", True)
             self.focus_force()
+            self.after(60, self.focus_force)
+            self.after(450, self._drop_topmost)
+        except Exception:
+            pass
+
+    def _drop_topmost(self):
+        try:
+            self.attributes("-topmost", False)
+            self.lift()
         except Exception:
             pass
 
@@ -582,14 +595,10 @@ def dark_titlebar(win):
         u.GetParent.argtypes = [wintypes.HWND]
 
         base = wintypes.HWND(win.winfo_id())
-        targets = [base]
-        for f in (lambda h: u.GetAncestor(h, 2), u.GetParent):  # GA_ROOT / 直接父窗
-            try:
-                t = f(base)
-                if t and t not in targets:
-                    targets.append(t)
-            except Exception:
-                pass
+        # 只改真正的顶层窗口（GA_ROOT）。把暗色属性/主题也套到 Tk 内层子窗，
+        # 会让标题栏背景和文字背景不同步重绘——白底上出现一条黑底文字框。
+        t_root = u.GetAncestor(base, 2)
+        targets = [t_root or base]
 
         v = ctypes.c_int(1)
         ok = False

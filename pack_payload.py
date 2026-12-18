@@ -1,18 +1,19 @@
 # -*- coding: utf-8 -*-
-"""把 dist/FeiyuAccel 打成 payload.zip 供安装器内嵌"""
+"""把 dist/Cloudisle 打成 payload.zip 供安装器内嵌"""
 import os
 import sys
 import zipfile
 
-SRC = r"D:\FeiyuAccel\dist\FeiyuAccel"
-OUT = r"D:\FeiyuAccel\payload.zip"
+HERE = os.path.dirname(os.path.abspath(__file__))
+SRC = os.path.join(HERE, "dist", "Cloudisle")
+OUT = os.path.join(HERE, "payload.zip")
 SKIP_DIRS = {"__pycache__"}
 SKIP_FILES = {"settings.json", "cache.db"}
 # 额外带进安装包的运行期目录（内核等）
-EXTRA = [("core", r"D:\FeiyuAccel\core"),
-         ("data/rule_set", r"D:\FeiyuAccel\data\rule_set")]
+EXTRA = [("core", os.path.join(HERE, "core")),
+         ("data/rule_set", os.path.join(HERE, "data", "rule_set"))]
 # 额外单文件（节点快照，装完即有节点可用）
-EXTRA_FILES = [("data/nodes.json", r"D:\FeiyuAccel\data\nodes.json")]
+EXTRA_FILES = [("data/nodes.json", os.path.join(HERE, "data", "nodes.json"))]
 
 
 def main():
