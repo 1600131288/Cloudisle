@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0.08" y1="0" x2="0.92" y2="1">
+      <stop offset="0" stop-color="#061427"/>
+      <stop offset="0.38" stop-color="#0A2A57"/>
+      <stop offset="0.74" stop-color="#0B4A8F"/>
+      <stop offset="1" stop-color="#0C65B8"/>
+    </linearGradient>
+    <radialGradient id="bgGlow" cx="0.56" cy="0.54" r="0.52">
+      <stop offset="0" stop-color="#39BDFF" stop-opacity="0.44"/>
+      <stop offset="0.45" stop-color="#1B8AE8" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#0A2A57" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="topGlow" cx="0.22" cy="0.08" r="0.55">
+      <stop offset="0" stop-color="#B8E7FF" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#B8E7FF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="bottomShade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.55" stop-color="#020B18" stop-opacity="0"/>
+      <stop offset="1" stop-color="#020B18" stop-opacity="0.42"/>
+    </linearGradient>
+    <linearGradient id="wingTop" x1="0.98" y1="0.02" x2="0.05" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="0.45" stop-color="#F2FBFF"/>
+      <stop offset="1" stop-color="#C8E9FF"/>
+    </linearGradient>
+    <linearGradient id="wingBottom" x1="0.92" y1="0" x2="0.08" y2="1">
+      <stop offset="0" stop-color="#B9E5FF"/>
+      <stop offset="0.55" stop-color="#86CCFF"/>
+      <stop offset="1" stop-color="#5FB3F7"/>
+    </linearGradient>
+    <linearGradient id="crease" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#2F73BF" stop-opacity="0.0"/>
+      <stop offset="0.3" stop-color="#2F73BF" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#1A5AA5" stop-opacity="0.55"/>
+    </linearGradient>
+    <linearGradient id="trail" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#4BD4FF" stop-opacity="0"/>
+      <stop offset="0.55" stop-color="#5CD8FF" stop-opacity="0.42"/>
+      <stop offset="1" stop-color="#B8F0FF" stop-opacity="0.78"/>
+    </linearGradient>
+    <radialGradient id="dot" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#E7FAFF" stop-opacity="0.95"/>
+      <stop offset="1" stop-color="#7BDCFF" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="planeShadow" x="-30%" y="-30%" width="170%" height="180%">
+      <feDropShadow dx="0" dy="26" stdDeviation="22" flood-color="#021224" flood-opacity="0.50"/>
+    </filter>
+    <filter id="softGlow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="16"/>
+    </filter>
+    <clipPath id="iconClip">
+      <rect x="0" y="0" width="1024" height="1024" rx="232"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#iconClip)">
+    <rect width="1024" height="1024" fill="url(#bg)"/>
+    <rect width="1024" height="1024" fill="url(#bgGlow)"/>
+    <rect width="1024" height="1024" fill="url(#topGlow)"/>
+
+    <!-- subtle ring behind plane -->
+    <circle cx="512" cy="520" r="352" fill="none" stroke="#9BE5FF" stroke-opacity="0.13" stroke-width="5"/>
+    <circle cx="512" cy="520" r="356" fill="none" stroke="#76D4FF" stroke-opacity="0.10" stroke-width="2"/>
+
+    <!-- motion trails -->
+    <g fill="none" stroke-linecap="round">
+      <path d="M148 792 C 238 778, 290 720, 322 635" stroke="url(#trail)" stroke-width="20"/>
+      <path d="M208 872 C 300 846, 364 782, 392 704" stroke="url(#trail)" stroke-width="13" opacity="0.72"/>
+    </g>
+
+    <!-- paper plane -->
+    <g transform="translate(548 434) rotate(-30) scale(1.08)" filter="url(#planeShadow)">
+      <!-- bottom wing -->
+      <polygon points="360,0 -158,0 -275,215" fill="url(#wingBottom)"/>
+      <!-- top wing -->
+      <polygon points="360,0 -320,-205 -158,0" fill="url(#wingTop)"/>
+      <!-- fold crease shadow -->
+      <path d="M 360 0 L -158 0" stroke="url(#crease)" stroke-width="9" stroke-linecap="round"/>
+      <!-- nose highlight -->
+      <polygon points="360,0 -140,-22 -158,0" fill="#FFFFFF" opacity="0.36"/>
+    </g>
+
+    <!-- small sparkle dots -->
+    <circle cx="786" cy="650" r="18" fill="url(#dot)" opacity="0.55"/>
+    <circle cx="718" cy="704" r="8" fill="#C8F3FF" opacity="0.55"/>
+    <circle cx="214" cy="374" r="10" fill="#9CE7FF" opacity="0.38"/>
+
+    <rect width="1024" height="1024" fill="url(#bottomShade)"/>
+  </g>
+  <!-- inner rim -->
+  <rect x="6" y="6" width="1012" height="1012" rx="227" fill="none" stroke="#B8EAFF" stroke-opacity="0.17" stroke-width="4"/>
+</svg>
