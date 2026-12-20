@@ -9,6 +9,7 @@
 """
 import base64
 import ctypes
+import http.client
 import json
 import os
 import re
@@ -31,6 +32,7 @@ LOGS = os.path.join(ROOT, "logs")
 NODES_FILE = os.path.join(DATA, "nodes.json")
 SETTINGS_FILE = os.path.join(DATA, "settings.json")
 CONFIG_FILE = os.path.join(DATA, "config.json")
+SOURCE_STATS_FILE = os.path.join(DATA, "source_stats.json")
 
 for _d in (DATA, LOGS):
     os.makedirs(_d, exist_ok=True)
@@ -43,6 +45,54 @@ DEFAULT_SETTINGS = {
     "current": "",
     "close_action": "minimize",
     "update_source": "auto",   # auto=直连+镜像并发 / direct=只直连 / mirror=只走镜像
+    "route_mode": "rule",      # rule=规则分流 / global=全局代理 / direct=全部直连
+    "custom_direct_domains": [],
+    "custom_proxy_domains": [],
+    "custom_direct_ips": [],
+    "custom_proxy_ips": [],
+    "process_direct": [],      # 进程名（如 chrome.exe），需要 sing-box 支持进程匹配
+    "process_proxy": [],
+    "lan_share": False,
+    "pac_port": 7891,
+    "verify_update": True,
+    "auto_connect": False,
+    "auto_heal": True,
+    "auto_update_subs": False,
+    "sub_update_hours": 6,
+    "sub_pre_resolve": True,
+    "dns_protect": True,
+    "dns_remote": "8.8.8.8",
+    "dns_remote2": "1.1.1.1",
+    "dns_local": "223.5.5.5",
+    "default_rules": True,
+    "custom_rules": [],
+    "tls_fragment": False,
+    "tls_record_fragment": False,
+    "policy_mode": "auto",
+    "policy_sub": "",
+    "auto_download_update": False,
+    "webdav_url": "",
+    "webdav_username": "",
+    "webdav_password": "",
+    "webdav_ua": "Cloudisle",
+    "webdav_dir": "",
+    "filter_region": "all",
+    "filter_proto": "all",
+    "filter_delay": "all",
+    "filter_tag": "",
+    "prefer_goal": "general",       # general/ai/stream/game/github
+    "urltest_candidates": 8,
+    "urltest_interval": "3m",
+    "urltest_tolerance": 50,
+    "urltest_url": "http://www.gstatic.com/generate_204",
+    "only_test_new": False,
+    "test_mode": "http",
+    "test_url": "http://www.gstatic.com/generate_204",
+    "test_timeout_ms": 6000,
+    "batch_concurrency": 16,
+    "bg_inspect": False,
+    "bg_inspect_min": 30,
+    "mux": False,
 }
 
 CREATE_NO_WINDOW = 0x08000000
@@ -529,14 +579,30 @@ def load_nodes():
         return []
     try:
         with open(NODES_FILE, "r", encoding="utf-8") as f:
-            return json.load(f)
+            data = json.load(f)
+        # 上一次运行留下的测活/失效标记不能带到下一次启动：
+        # 否则一打开软件，还没测就满屏红×。节点只在本次运行内测活。
+        for n in data:
+            if isinstance(n, dict):
+                n.pop("_dead", None)
+                n.pop("_delay", None)
+        return data
     except Exception:
         return []
 
 
 def save_nodes(nodes):
+    # 失效/延迟是本次运行内的测试状态，不写盘；
+    # 否则下次一打开软件，没测就满屏红×。历史速度与稳定性 _stats 保留。
+    clean = []
+    for n in nodes:
+        if isinstance(n, dict):
+            c = {k: v for k, v in n.items() if k not in ("_dead", "_delay")}
+            clean.append(c)
+        else:
+            clean.append(n)
     with open(NODES_FILE, "w", encoding="utf-8") as f:
-        json.dump(nodes, f, ensure_ascii=False, indent=2)
+        json.dump(clean, f, ensure_ascii=False, indent=2)
 
 
 def load_settings():
@@ -564,22 +630,107 @@ def clean_name(s, fallback="node"):
     return s or fallback
 
 
+def node_fingerprint(n):
+    """节点完整指纹：除展示名/标签外所有连接参数都参与去重。"""
+    d = {}
+    for k, v in (n or {}).items():
+        if k.startswith("_") or k in ("tag", "name", "remarks", "ps"):
+            continue
+        if k in ("type", "server") and isinstance(v, str):
+            v = v.lower()
+        d[k] = v
+    try:
+        return json.dumps(d, sort_keys=True, ensure_ascii=False, default=str)
+    except Exception:
+        return str(sorted(d.items()))
+
+
+def load_source_stats():
+    try:
+        with open(SOURCE_STATS_FILE, "r", encoding="utf-8") as f:
+            d = json.load(f)
+            return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save_source_stats(stats):
+    try:
+        with open(SOURCE_STATS_FILE, "w", encoding="utf-8") as f:
+            json.dump(stats, f, ensure_ascii=False, indent=1)
+    except Exception:
+        pass
+
+
+def note_source_fetch(report):
+    """记录各免费源拉取数量，用于后续权重排序。"""
+    if not report:
+        return
+    stats = load_source_stats()
+    now = time.time()
+    for name, cnt in report:
+        r = stats.setdefault(name, {})
+        r["fetched"] = int(r.get("fetched", 0)) + int(cnt or 0)
+        r["last_fetch"] = now
+        if cnt:
+            r["last_ok_fetch"] = now
+    _save_source_stats(stats)
+
+
+def note_source_alive(nodes):
+    """记录真实测活命中的来源，累计命中率。"""
+    stats = load_source_stats()
+    now = time.time()
+    dirty = False
+    for n in nodes or []:
+        src = str(n.get("_source") or n.get("_sub_name") or "").strip()
+        if not src:
+            continue
+        r = stats.setdefault(src, {})
+        r["alive"] = int(r.get("alive", 0)) + 1
+        r["last_alive"] = now
+        dirty = True
+    if dirty:
+        _save_source_stats(stats)
+
+
+def source_weights():
+    """来源权重：未知源给中性 1.0，历史命中率高的更大。"""
+    out = {}
+    for name, r in load_source_stats().items():
+        try:
+            fetched = max(1, int(r.get("fetched", 0)))
+            alive = int(r.get("alive", 0))
+            out[name] = float((alive + 0.5) * 50.0 / (fetched * 0.04 + 1.0))
+        except Exception:
+            out[name] = 1.0
+    return out
+
+
 def add_nodes(objs, nodes=None):
-    """去重入库，返回新增数量"""
+    """去重入库，返回新增数量（完整连接参数去重）。"""
     nodes = nodes if nodes is not None else load_nodes()
-    seen = {(n.get("type"), n.get("server"), n.get("server_port"), n.get("uuid") or n.get("password"))
-            for n in nodes}
+    seen = {node_fingerprint(n): n for n in nodes}
     added = 0
     for ob in objs:
         name = clean_name(ob.pop("_name", None) or f"{ob.get('server')}:{ob.get('server_port')}")
-        key = (ob.get("type"), ob.get("server"), ob.get("server_port"),
-               ob.get("uuid") or ob.get("password"))
+        key = node_fingerprint(ob)
         if key in seen:
+            old = seen[key]
+            # 重复节点只补用户标记，不重复入库
+            if isinstance(old, dict):
+                for flag in ("_fav", "_pin", "_weight"):
+                    if ob.get(flag):
+                        old[flag] = ob.get(flag)
+                if ob.get("_tags"):
+                    old["_tags"] = ob.get("_tags")
             continue
-        seen.add(key)
-        ob["_id"] = _uuid.uuid4().hex[:10]
+        # 保留订阅刷新时继承下来的 _id，避免收藏/置顶/测速历史全部丢失
+        if not ob.get("_id"):
+            ob["_id"] = _uuid.uuid4().hex[:10]
         ob["_name"] = name
         nodes.append(ob)
+        seen[key] = ob
         added += 1
     return added
 
@@ -595,13 +746,48 @@ def _rule_sets():
     return out
 
 
+def _cfg_words(v):
+    if isinstance(v, (list, tuple)):
+        items = v
+    else:
+        items = re.split(r"[\n,;]+", str(v or ""))
+    return [str(x).strip() for x in items if str(x).strip()]
+
+
+
+_VALID_UTLS_FP = {
+    "chrome", "firefox", "edge", "safari", "360", "qq", "ios",
+    "android", "random", "randomized",
+}
+
+
+def _sanitize_outbound(ob):
+    """清理订阅节点里 sing-box 不认识的 uTLS 指纹，避免单个坏节点让整批配置启动失败。"""
+    tls = ob.get("tls")
+    if isinstance(tls, dict):
+        utls = tls.get("utls")
+        if isinstance(utls, dict):
+            fp = str(utls.get("fingerprint") or "").strip().lower()
+            if fp and fp not in _VALID_UTLS_FP:
+                utls["fingerprint"] = "chrome"
+    if ob.get("type") == "vless":
+        flow = str(ob.get("flow") or "").strip()
+        if flow:
+            if flow.startswith("xtls-rprx-vision"):
+                ob["flow"] = "xtls-rprx-vision"
+            elif flow not in ("", "xtls-rprx-vision"):
+                ob.pop("flow", None)
+    return ob
+
+
 def build_config(node, settings=None, for_tun=None):
     settings = settings or load_settings()
     mixed_port = int(settings.get("mixed_port") or 7890)
     clash_port = int(settings.get("clash_port") or 9090)
     tun_on = settings.get("tun") if for_tun is None else for_tun
 
-    ob = {k: v for k, v in node.items() if not k.startswith("_")}
+    ob = json.loads(json.dumps({k: v for k, v in node.items() if not k.startswith("_")}, ensure_ascii=False))
+    _sanitize_outbound(ob)
     ob["tag"] = "proxy"
     ob.setdefault("tcp_fast_open", True)
     ob.setdefault("tcp_multi_path", False)
@@ -611,9 +797,19 @@ def build_config(node, settings=None, for_tun=None):
         ob["multiplex"] = {"enabled": True, "protocol": "h2mux",
                            "max_streams": 8, "padding": True}
 
+    # TLS 分片混淆：仅作用于带 TLS 的协议（由 sing-box 1.12+ 的 tls 字段实现）。
+    if (settings.get("tls_fragment") or settings.get("tls_record_fragment")) and isinstance(ob.get("tls"), dict):
+        tls = ob["tls"]
+        if settings.get("tls_fragment"):
+            tls["fragment"] = True
+            tls.setdefault("fragment_fallback_delay", "500ms")
+        if settings.get("tls_record_fragment"):
+            tls["record_fragment"] = True
+
+    listen_addr = "0.0.0.0" if settings.get("lan_share", False) else "127.0.0.1"
     inbounds = [{
         "type": "mixed", "tag": "mixed-in",
-        "listen": "127.0.0.1", "listen_port": mixed_port,
+        "listen": listen_addr, "listen_port": mixed_port,
     }]
     if tun_on:
         inbounds.append({
@@ -626,9 +822,12 @@ def build_config(node, settings=None, for_tun=None):
         "log": {"level": "info", "timestamp": True},
         "dns": {
             "servers": [
-                {"tag": "dns-remote", "type": "udp", "server": "8.8.8.8", "detour": "proxy"},
-                {"tag": "dns-remote2", "type": "udp", "server": "1.1.1.1", "detour": "proxy"},
-                {"tag": "dns-local", "type": "udp", "server": "223.5.5.5"},
+                {"tag": "dns-remote", "type": "udp",
+                 "server": str(settings.get("dns_remote") or "8.8.8.8").strip(), "detour": "proxy"},
+                {"tag": "dns-remote2", "type": "udp",
+                 "server": str(settings.get("dns_remote2") or "1.1.1.1").strip(), "detour": "proxy"},
+                {"tag": "dns-local", "type": "udp",
+                 "server": str(settings.get("dns_local") or "223.5.5.5").strip()},
             ],
             "rules": [
                 {"ip_is_private": True, "server": "dns-local"},
@@ -641,14 +840,7 @@ def build_config(node, settings=None, for_tun=None):
         "inbounds": inbounds,
         "outbounds": [ob, {"type": "direct", "tag": "direct"}, {"type": "block", "tag": "block"}],
         "route": {
-            "rules": [
-                {"action": "sniff"},
-                {"protocol": "dns", "action": "hijack-dns"},
-                {"ip_is_private": True, "action": "route", "outbound": "direct"},
-                # 国内站点直连 —— 不绕代理，速度和直连一样（最大的提速来源）
-                {"rule_set": "geosite-cn", "action": "route", "outbound": "direct"},
-                {"rule_set": "geoip-cn", "action": "route", "outbound": "direct"},
-            ],
+            "rules": [],
             "rule_set": _rule_sets(),
             "final": "proxy",
             "auto_detect_interface": True,
@@ -659,11 +851,125 @@ def build_config(node, settings=None, for_tun=None):
             "cache_file": {"enabled": True, "path": os.path.join(DATA, "cache.db")},
         },
     }
+    # ---- 分流规则（规则 / 全局 / 直连 + 自定义域名 IP + 进程分流）
+    mode = (settings.get("route_mode") or "rule").strip().lower()
+    if mode not in ("rule", "global", "direct"):
+        mode = "rule"
+    rules = [
+        {"action": "sniff"},
+        {"protocol": "dns", "action": "hijack-dns"},
+        {"ip_is_private": True, "action": "route", "outbound": "direct"},
+    ]
+    pd = _cfg_words(settings.get("process_direct"))
+    pp = _cfg_words(settings.get("process_proxy"))
+    if pd:
+        rules.append({"process_name": pd, "action": "route", "outbound": "direct"})
+    if pp:
+        rules.append({"process_name": pp, "action": "route", "outbound": "proxy"})
+
+    direct_dom = [d.lstrip(".") for d in _cfg_words(settings.get("custom_direct_domains"))]
+    proxy_dom = [d.lstrip(".") for d in _cfg_words(settings.get("custom_proxy_domains"))]
+    direct_ip = _cfg_words(settings.get("custom_direct_ips"))
+    proxy_ip = _cfg_words(settings.get("custom_proxy_ips"))
+    if proxy_dom:
+        rules.append({"domain_suffix": proxy_dom, "action": "route", "outbound": "proxy"})
+    if direct_dom:
+        rules.append({"domain_suffix": direct_dom, "action": "route", "outbound": "direct"})
+    if proxy_ip:
+        rules.append({"ip_cidr": proxy_ip, "action": "route", "outbound": "proxy"})
+    if direct_ip:
+        rules.append({"ip_cidr": direct_ip, "action": "route", "outbound": "direct"})
+    # 统一的自定义规则行：`proxy domain:example.com ip:1.2.3.0/24 process:chrome.exe`
+    cr = {"proxy": {"dom": [], "ip": [], "proc": [], "rs": []},
+          "direct": {"dom": [], "ip": [], "proc": [], "rs": []}}
+    for line in _cfg_words(settings.get("custom_rules")):
+        parts = line.replace("，", ",").split(None, 1)
+        if len(parts) < 2:
+            continue
+        outb = "proxy" if parts[0].lower() in ("proxy", "代理", "走代理") else "direct"
+        for tok in re.split(r"[,\s]+", parts[1].strip()):
+            if ":" not in tok:
+                continue
+            k, v = tok.split(":", 1)
+            k = k.lower()
+            v = v.strip()
+            if not v:
+                continue
+            if k in ("domain", "domain_suffix", "域名"):
+                cr[outb]["dom"].append(v.lstrip("."))
+            elif k in ("ip", "ip_cidr", "ip段"):
+                cr[outb]["ip"].append(v)
+            elif k in ("process", "process_name", "进程"):
+                cr[outb]["proc"].append(v)
+            elif k in ("rule_set", "规则集"):
+                cr[outb]["rs"].append(v)
+    for outb in ("proxy", "direct"):
+        c = cr[outb]
+        if c["proc"]:
+            rules.append({"process_name": c["proc"], "action": "route", "outbound": outb})
+        if c["dom"]:
+            rules.append({"domain_suffix": c["dom"], "action": "route", "outbound": outb})
+        if c["ip"]:
+            rules.append({"ip_cidr": c["ip"], "action": "route", "outbound": outb})
+        if c["rs"]:
+            rules.append({"rule_set": c["rs"], "action": "route", "outbound": outb})
+    if mode == "rule":
+        if settings.get("default_rules", True):
+            # 国内站点直连 —— 不绕代理，速度和直连一样（最大的提速来源）
+            rules.append({"rule_set": "geosite-cn", "action": "route", "outbound": "direct"})
+            rules.append({"rule_set": "geoip-cn", "action": "route", "outbound": "direct"})
+        cfg["route"]["final"] = "proxy"
+    elif mode == "direct":
+        cfg["route"]["final"] = "direct"
+    else:
+        cfg["route"]["final"] = "proxy"
+    cfg["route"]["rules"] = rules
+
     return cfg
 
 
 def write_config(node, settings=None, for_tun=None):
     cfg = build_config(node, settings, for_tun)
+    with open(CONFIG_FILE, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, ensure_ascii=False, indent=2)
+    return CONFIG_FILE
+
+
+def build_config_pool(nodes, settings=None, for_tun=None):
+    """内核级自动择速（sing-box urltest）：把多个候选节点交给内核自动选最快。"""
+    settings = settings or load_settings()
+    if not nodes:
+        raise ValueError("没有候选节点")
+    cfg = build_config(nodes[0], settings, for_tun)
+    pool_obs = []
+    tags = []
+    try:
+        n_pool = max(1, min(16, int(settings.get("urltest_candidates", 8) or 8)))
+    except Exception:
+        n_pool = 8
+    for i, n in enumerate(nodes[:n_pool]):
+        c = build_config(n, settings, for_tun)
+        o = c["outbounds"][0]
+        tag = f"u{i}"
+        o["tag"] = tag
+        pool_obs.append(o)
+        tags.append(tag)
+    try:
+        tol = max(0, int(settings.get("urltest_tolerance", 50) or 50))
+    except Exception:
+        tol = 50
+    auto = {
+        "type": "urltest", "tag": "proxy", "outbounds": tags,
+        "url": str(settings.get("urltest_url") or "http://www.gstatic.com/generate_204"),
+        "interval": str(settings.get("urltest_interval") or "3m"), "tolerance": tol,
+    }
+    cfg["outbounds"] = pool_obs + [auto, {"type": "direct", "tag": "direct"},
+                                   {"type": "block", "tag": "block"}]
+    return cfg
+
+
+def write_config_pool(nodes, settings=None, for_tun=None):
+    cfg = build_config_pool(nodes, settings, for_tun)
     with open(CONFIG_FILE, "w", encoding="utf-8") as f:
         json.dump(cfg, f, ensure_ascii=False, indent=2)
     return CONFIG_FILE
@@ -835,15 +1141,116 @@ SOURCE_LIST = [
 _UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
 
 
-def fetch_text(url, timeout=25):
-    return urllib.request.urlopen(urllib.request.Request(url, headers=_UA),
-                                  timeout=timeout).read().decode("utf-8", "replace")
+_DOH_CACHE = {}          # host -> (expire_ts, [ip, ...])
+_DOH_ENDPOINTS = (
+    ("1.1.1.1", "cloudflare-dns.com", "/dns-query?name={name}&type=A"),
+    ("8.8.8.8", "dns.google", "/resolve?name={name}&type=A"),
+)
+
+
+def _doh_query(do_ip, sni, path, timeout=4):
+    """用 IP 直连 DoH 服务器，SNI/Host 仍用域名，避免系统 DNS 污染解析结果。"""
+    import ssl
+    ctx = ssl.create_default_context()
+    conn = http.client.HTTPSConnection(sni, 443, timeout=timeout, context=ctx)
+    try:
+        raw = socket.create_connection((do_ip, 443), timeout=timeout)
+        conn.sock = ctx.wrap_socket(raw, server_hostname=sni)
+        conn.request("GET", path, headers={"Host": sni, "Accept": "application/dns-json",
+                                            "User-Agent": "Cloudisle-DoH"})
+        r = conn.getresponse()
+        if r.status != 200:
+            return []
+        data = json.loads(r.read().decode("utf-8", "replace"))
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+    vals = []
+    for ans in (data.get("Answer") or []):
+        if int(ans.get("type", 0)) in (1, 28):
+            v = str(ans.get("data", "")).strip()
+            if v and v not in vals:
+                vals.append(v)
+    return [v for v in vals if re.match(r"^[0-9a-fA-F:.]+$", v)]
+
+
+def resolve_host_ip(host, timeout=5):
+    """DoH 优先解析（抗 DNS 污染），失败时回退系统解析。"""
+    host = (host or "").strip().strip("[]")
+    if not host:
+        return []
+    if re.match(r"^[0-9a-fA-F:.]+$", host) and (":" in host or "." in host):
+        return [host]
+    now = time.time()
+    hit = _DOH_CACHE.get(host.lower())
+    if hit and hit[0] > now:
+        return list(hit[1])
+    for do_ip, sni, tmpl in _DOH_ENDPOINTS:
+        try:
+            ips = _doh_query(do_ip, sni, tmpl.format(name=urllib.parse.quote(host)), timeout=timeout)
+            if ips:
+                _DOH_CACHE[host.lower()] = (now + 600, ips)
+                return ips
+        except Exception:
+            continue
+    try:
+        infos = socket.getaddrinfo(host, None, socket.AF_INET, socket.SOCK_STREAM)
+        vals = []
+        for it in infos:
+            ip = it[4][0]
+            if ip not in vals:
+                vals.append(ip)
+        if vals:
+            _DOH_CACHE[host.lower()] = (now + 300, vals)
+        return vals
+    except Exception:
+        return []
+
+
+def fetch_text(url, timeout=25, resolved_ip=None):
+    if not resolved_ip:
+        return urllib.request.urlopen(urllib.request.Request(url, headers=_UA),
+                                      timeout=timeout).read().decode("utf-8", "replace")
+    # 订阅域名预解析：把 URL 的主机钉到解析出的 IP，同时保留 Host/SNI，避免 DNS 污染。
+    u = urllib.parse.urlsplit(url)
+    scheme = u.scheme.lower()
+    port = u.port or (443 if scheme == "https" else 80)
+    path = u.path or "/"
+    if u.query:
+        path += "?" + u.query
+    Conn = http.client.HTTPSConnection if scheme == "https" else http.client.HTTPConnection
+    class _PinnedConn(Conn):
+        def connect(self):
+            sock = socket.create_connection((resolved_ip, port), timeout=self.timeout)
+            if scheme == "https":
+                self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+            else:
+                self.sock = sock
+    conn = _PinnedConn(u.hostname, port, timeout=timeout)
+    try:
+        headers = dict(_UA)
+        headers["Host"] = u.netloc
+        conn.request("GET", path, headers=headers)
+        resp = conn.getresponse()
+        data = resp.read()
+        if resp.status >= 400:
+            raise urllib.error.HTTPError(url, resp.status, resp.reason, resp.headers, None)
+        return data.decode("utf-8", "replace")
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
 
 
 def fetch_free_nodes(log=None):
-    """依次尝试各源/镜像，返回 (objs, 报告)"""
+    """依次尝试各源/镜像，返回 (objs, 报告)；记录来源健康统计。"""
     objs, report = [], []
-    for name, urls in SOURCE_LIST:
+    weights = source_weights()
+    ordered = sorted(SOURCE_LIST, key=lambda it: -float(weights.get(it[0], 1.0)))
+    for name, urls in ordered:
         done = False
         for u in urls:
             try:
@@ -854,6 +1261,8 @@ def fetch_free_nodes(log=None):
                 continue
             got = parse_subscription(txt)
             if got:
+                for ob in got:
+                    ob["_source"] = name
                 objs.extend(got)
                 report.append((name, len(got)))
                 if log:
@@ -862,14 +1271,47 @@ def fetch_free_nodes(log=None):
                 break
         if not done:
             report.append((name, 0))
+    note_source_fetch(report)
     return objs, report
 
 
 # ---------------------------------------------------------------- 批量测速
+def _tcp_precheck(nodes, timeout=1.5, concurrency=64):
+    """第一段测活：只做 TCP 连接，快速淘汰端口不通/域名解析失败的节点。"""
+    from concurrent.futures import ThreadPoolExecutor
+    if not nodes:
+        return []
+    def one(i):
+        n = nodes[i]
+        host = str(n.get("server") or "").strip()
+        try:
+            port = int(n.get("server_port") or 0)
+        except Exception:
+            port = 0
+        if not host or port <= 0 or port > 65535:
+            return None
+        try:
+            sock = socket.create_connection((host, port), timeout=timeout)
+            try:
+                sock.close()
+            except Exception:
+                pass
+            return i
+        except Exception:
+            return None
+    ok = []
+    with ThreadPoolExecutor(max_workers=min(concurrency, max(1, len(nodes)))) as ex:
+        for r in ex.map(one, range(len(nodes))):
+            if r is not None:
+                ok.append(r)
+    return ok
+
+
 def build_batch_config(nodes, clash_port=9099, listen_port=7899, dns_tag=None):
     outbounds = []
     for i, n in enumerate(nodes):
-        ob = {k: v for k, v in n.items() if not k.startswith("_")}
+        ob = json.loads(json.dumps({k: v for k, v in n.items() if not k.startswith("_")}, ensure_ascii=False))
+        _sanitize_outbound(ob)
         ob["tag"] = f"n{i}"
         outbounds.append(ob)
     outbounds += [{"type": "direct", "tag": "direct"}, {"type": "block", "tag": "block"}]
@@ -889,15 +1331,68 @@ def build_batch_config(nodes, clash_port=9099, listen_port=7899, dns_tag=None):
     return cfg
 
 
+def _tcp_test(nodes, timeout=1.5, concurrency=64, on_result=None):
+    """只做 TCP 端口探测，返回 {索引: 毫秒 or None}"""
+    import socket, time
+    from concurrent.futures import ThreadPoolExecutor
+    def one(i):
+        n = nodes[i]
+        s = socket.socket()
+        s.settimeout(timeout)
+        t0 = time.time()
+        ok = False
+        try:
+            s.connect((str(n.get("server") or ""), int(n.get("server_port") or 0)))
+            ok = True
+        except Exception:
+            ok = False
+        finally:
+            try: s.close()
+            except Exception: pass
+        d = int((time.time() - t0) * 1000) if ok else None
+        if on_result:
+            try: on_result(i, d)
+            except Exception: pass
+        return i, d
+    out = {}
+    with ThreadPoolExecutor(max_workers=max(1, concurrency)) as ex:
+        for i, d in ex.map(one, range(len(nodes))):
+            out[i] = d
+    return out
+
+
 def batch_test(nodes, clash_port=9099, listen_port=7899, timeout_ms=5000,
-               concurrency=12, on_result=None):
-    """一次启动内核，并发测所有节点的真实延迟。返回 {index: delay_ms or None}"""
+               concurrency=12, on_result=None, url=None, mode="http", tcp_timeout=1.5):
+    """两段式测活：先 TCP 预检，再启动内核并发测真实 HTTP 延迟。返回 {原索引: delay_ms or None}"""
     import threading
     from concurrent.futures import ThreadPoolExecutor
 
     if not nodes:
         return {}
-    cfg = build_batch_config(nodes, clash_port, listen_port)
+    if str(mode).lower() == "tcp":
+        return _tcp_test(nodes, timeout=tcp_timeout, concurrency=64, on_result=on_result)
+    results = {i: None for i in range(len(nodes))}
+    test_url = url or "http://www.gstatic.com/generate_204"
+    # 第一段：TCP 端口预检（并发 64，1.5s 超时），只把端口能连的节点送进内核
+    ok_idx = _tcp_precheck(nodes, timeout=tcp_timeout, concurrency=64)
+    if not ok_idx:
+        if on_result:
+            for i in range(len(nodes)):
+                try:
+                    on_result(i, None)
+                except Exception:
+                    pass
+        return results
+    ok_set = set(ok_idx)
+    if on_result:
+        for i in range(len(nodes)):
+            if i not in ok_set:
+                try:
+                    on_result(i, None)
+                except Exception:
+                    pass
+    sub_nodes = [nodes[i] for i in ok_idx]
+    cfg = build_batch_config(sub_nodes, clash_port, listen_port)
     path = os.path.join(DATA, "_bench.json")
     with open(path, "w", encoding="utf-8") as f:
         json.dump(cfg, f, ensure_ascii=False)
@@ -912,19 +1407,24 @@ def batch_test(nodes, clash_port=9099, listen_port=7899, timeout_ms=5000,
                 break
             time.sleep(0.2)
         if not kernel.port_busy(clash_port):
-            return {}
-
-        results = {}
-
-        def one(i):
-            d, _ = test_delay(f"n{i}", {"clash_port": clash_port},
-                              url="http://www.gstatic.com/generate_204", timeout=timeout_ms)
-            results[i] = d
             if on_result:
-                on_result(i, d)
+                for i in range(len(nodes)):
+                    try:
+                        on_result(i, None)
+                    except Exception:
+                        pass
+            return results
+
+        def one(k):
+            gi = ok_idx[k]
+            d, _ = test_delay(f"n{k}", {"clash_port": clash_port},
+                              url=test_url, timeout=timeout_ms)
+            results[gi] = d
+            if on_result:
+                on_result(gi, d)
 
         with ThreadPoolExecutor(max_workers=max(1, concurrency)) as ex:
-            list(ex.map(one, range(len(nodes))))
+            list(ex.map(one, range(len(sub_nodes))))
         return results
     finally:
         kernel.stop()
@@ -1039,7 +1539,8 @@ def test_speed(nodes, seconds=4, threads=2, concurrency=3, on_result=None):
         port = SPEED_BASE_PORT + i
         inbounds.append({"type": "mixed", "tag": f"sp-in-{i}", "listen": "127.0.0.1",
                          "listen_port": port})
-        o = {k: v for k, v in n.items() if not k.startswith("_")}
+        o = json.loads(json.dumps({k: v for k, v in n.items() if not k.startswith("_")}, ensure_ascii=False))
+        _sanitize_outbound(o)
         o["tag"] = f"sp-{i}"
         ob.append(o)
         rules.append({"inbound": [f"sp-in-{i}"], "action": "route", "outbound": f"sp-{i}"})

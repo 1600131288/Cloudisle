@@ -8,16 +8,16 @@ Windows 10/11，只需要 Python 3.8+，不装任何第三方库。
 
 Windows 直接装，不用配环境：
 
-**[⬇ Cloudisle-1.4.16-Setup.exe](https://github.com/1600131288/FeiyuAccel/releases/download/v1.4.16/Cloudisle-1.4.16-Setup.exe)** — 安装包，双击 → 选目录 → 装完自动建快捷方式（115 MB，内置内核、规则集与 5000+ 节点快照）
+**[⬇ Cloudisle-1.9.13-Setup.exe](https://github.com/1600131288/Cloudisle/releases/download/v1.9.13/Cloudisle-1.9.13-Setup.exe)** — 安装包，双击 → 选目录 → 装完自动建快捷方式（158 MB，内置内核、规则集与 5000+ 节点快照）
 
-**[⬇ Cloudisle-Uninstaller-1.4.16.exe](https://github.com/1600131288/FeiyuAccel/releases/download/v1.4.16/Cloudisle-Uninstaller-1.4.16.exe)** — 独立卸载器（30 MB，安装时已自动复制进程序目录，一般不用单独下载）
+**[⬇ Cloudisle-Uninstaller-1.9.13.exe](https://github.com/1600131288/Cloudisle/releases/download/v1.9.13/Cloudisle-Uninstaller-1.9.13.exe)** — 独立卸载器（30 MB，安装时已自动复制进程序目录，一般不用单独下载）
 
-静默安装：`Cloudisle-1.4.16-Setup.exe --dir "D:\Cloudisle"`
+静默安装：`Cloudisle-1.9.13-Setup.exe --dir "D:\Cloudisle"`
 
 ## 从源码运行
 
 ```bash
-git clone https://github.com/1600131288/FeiyuAccel.git Cloudisle
+git clone https://github.com/1600131288/Cloudisle.git Cloudisle
 cd Cloudisle
 python setup_core.py     # 下载 sing-box 内核到 core\sing-box.exe（约 80MB）
 ```
@@ -124,8 +124,8 @@ python make_icon.py                    # 生成 assets/icon.ico
 pyinstaller --noconfirm --windowed --name Cloudisle --icon assets/icon.ico app.py
 # 把 core/ data/nodes.json assets/ README.md 复制进 dist/Cloudisle/
 python pack_payload.py                 # 打 payload.zip
-pyinstaller --noconfirm --onefile --windowed --name Cloudisle-1.4.15-Setup --icon assets/icon.ico \
+pyinstaller --noconfirm --onefile --windowed --name Cloudisle-1.9.13-Setup --icon assets/icon.ico \
     --add-data "payload.zip;." --add-data "assets/icon.ico;." --add-data "assets/icon.png;." installer.py
 ```
 
-生成的 `dist_setup/Cloudisle-1.4.16-Setup.exe` 就是安装包。
+生成的 `dist_setup/Cloudisle-1.9.13-Setup.exe` 就是安装包。

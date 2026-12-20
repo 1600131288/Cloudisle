@@ -2,7 +2,7 @@
 """Windows 系统托盘图标，纯 ctypes，不依赖第三方库。
 
 用法：
-    tray = Tray(icon_source, "Cloudisle", on_show, on_exit)
+    tray = Tray(exe_path, "Cloudisle", on_show, on_exit)
     tray.show()     # 加图标
     tray.hide()     # 去图标
 """
@@ -23,7 +23,7 @@ WM_RBUTTONUP = 0x0205
 NIM_ADD, NIM_MODIFY, NIM_DELETE = 0, 1, 2
 NIF_MESSAGE, NIF_ICON, NIF_TIP = 0x01, 0x02, 0x04
 
-MF_STRING, MF_SEPARATOR = 0x0000, 0x0800
+MF_STRING, MF_SEPARATOR, MF_GRAYED = 0x0000, 0x0800, 0x0001
 TPM_RIGHTBUTTON, TPM_RETURNCMD, TPM_NONOTIFY = 0x0002, 0x0100, 0x0080
 
 ID_SHOW, ID_EXIT = 1001, 1002
@@ -108,12 +108,16 @@ def _signed(v):
 class Tray:
     """一个托盘图标：左键单击/双击显示窗口，右键出菜单。"""
 
-    def __init__(self, exe_path, tip, on_show, on_exit, icon_path=None):
+    def __init__(self, exe_path, tip, on_show, on_exit, icon_path=None,
+                 menu_provider=None, on_action=None, on_menu_request=None):
         self._exe = exe_path
         self._icon_path = icon_path
         self._tip = (tip or "Cloudisle")[:120]
         self._on_show = on_show
         self._on_exit = on_exit
+        self._menu_provider = menu_provider
+        self._on_action = on_action
+        self._on_menu_request = on_menu_request
         self._hwnd = None
         self._hicon = None
         self._proc = None
@@ -150,6 +154,12 @@ class Tray:
             pass
 
     def _popup(self):
+        if self._on_menu_request is not None:
+            try:
+                self._on_menu_request()
+                return
+            except Exception:
+                pass
         try:
             from i18n import T as _T
         except Exception:
@@ -157,7 +167,26 @@ class Tray:
         hmenu = user32.CreatePopupMenu()
         if not hmenu:
             return
+        mapping = {}
         user32.AppendMenuW(hmenu, MF_STRING, ID_SHOW, _T("显示主窗口"))
+        items = []
+        if self._menu_provider:
+            try:
+                items = self._menu_provider() or []
+            except Exception:
+                items = []
+        if items:
+            user32.AppendMenuW(hmenu, MF_SEPARATOR, 0, None)
+            for i, it in enumerate(items):
+                if it is None:
+                    user32.AppendMenuW(hmenu, MF_SEPARATOR, 0, None)
+                    continue
+                key, label = it[0], it[1]
+                disabled = bool(it[2]) if len(it) > 2 else False
+                cid = 2000 + i
+                mapping[cid] = key
+                flags = MF_STRING | (MF_GRAYED if disabled else 0)
+                user32.AppendMenuW(hmenu, flags, cid, str(label))
         user32.AppendMenuW(hmenu, MF_SEPARATOR, 0, None)
         user32.AppendMenuW(hmenu, MF_STRING, ID_EXIT, _T("退出 云屿"))
         pt = wintypes.POINT()
@@ -171,6 +200,8 @@ class Tray:
             self._safe(self._on_show)
         elif cmd == ID_EXIT:
             self._safe(self._on_exit)
+        elif cmd in mapping and self._on_action:
+            self._safe(lambda k=mapping[cmd]: self._on_action(k))
 
     def _make_window(self):
         hinst = kernel32.GetModuleHandleW(None)
@@ -244,6 +275,22 @@ class Tray:
             return True
         except Exception:
             return False
+
+    def set_tip(self, text):
+        """更新托盘悬停提示（状态/节点/速度）"""
+        self._tip = (text or "Cloudisle")[:120]
+        if not self._shown:
+            return
+        try:
+            nid = NOTIFYICONDATAW()
+            nid.cbSize = ctypes.sizeof(NOTIFYICONDATAW)
+            nid.hWnd = self._hwnd
+            nid.uID = 1
+            nid.uFlags = NIF_TIP
+            nid.szTip = self._tip
+            shell32.Shell_NotifyIconW(NIM_MODIFY, ctypes.byref(nid))
+        except Exception:
+            pass
 
     def hide(self):
         if not self._shown or not self._nid:

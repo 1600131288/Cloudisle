@@ -8,12 +8,54 @@ import tkinter as tk
 import i18n
 from i18n import T
 import tkinter.font as tkfont
+import time
+import ctypes
+from ctypes import wintypes
 
 try:
     from PIL import Image, ImageDraw, ImageTk
     _HAS_PIL = True
 except Exception:
     _HAS_PIL = False
+
+
+
+def center_window(win, parent, width=None, height=None):
+    """把 Toplevel 居中到主窗口上方，避免每次都从桌面左上角弹出。"""
+    try:
+        win.update_idletasks()
+        parent.update_idletasks()
+        if width is None:
+            width = win.winfo_reqwidth()
+        if height is None:
+            height = win.winfo_reqheight()
+        pw = parent.winfo_width()
+        ph = parent.winfo_height()
+        if pw <= 1 or ph <= 1:
+            sw, sh = win.winfo_screenwidth(), win.winfo_screenheight()
+            x = max(0, (sw - width) // 2)
+            y = max(0, (sh - height) // 2)
+        else:
+            x = parent.winfo_rootx() + max(0, (pw - width) // 2)
+            y = parent.winfo_rooty() + max(0, (ph - height) // 3)
+        win.geometry("%dx%d+%d+%d" % (width, height, max(0, x), max(0, y)))
+    except Exception:
+        pass
+
+
+def _outer_rect(widget):
+    """主窗口的外框矩形（含标题栏），用于判断点击是否在桌面/其他程序上"""
+    try:
+        u = ctypes.windll.user32
+        hwnd = u.GetAncestor(widget.winfo_id(), 2) or widget.winfo_id()
+        rc = wintypes.RECT()
+        u.GetWindowRect(hwnd, ctypes.byref(rc))
+        return rc.left, rc.top, rc.right, rc.bottom
+    except Exception:
+        return (widget.winfo_rootx(), widget.winfo_rooty(),
+                widget.winfo_rootx() + widget.winfo_width(),
+                widget.winfo_rooty() + widget.winfo_height())
+
 
 # ---------------------------------------------------------------- 配色
 BG = "#0b0e14"
@@ -410,6 +452,220 @@ class DarkDialog(tk.Toplevel):
         return dlg.result
 
 
+class InputDialog(tk.Toplevel):
+    """无边框深色输入框，支持跟主窗口移动、最小化消失、失焦关闭。"""
+    def __init__(self, parent, title, prompt, initialvalue="",
+                 numeric=False, minvalue=None, maxvalue=None, width=430):
+        super().__init__(parent, bg=BORDER)
+        self.withdraw()
+        self.overrideredirect(True)
+        self.configure(bg=BORDER)
+        self.result = None
+        self._parent = parent
+        self._numeric = numeric
+        self._min = minvalue
+        self._max = maxvalue
+        self._closed = False
+        self._drag = None
+        self._cfg_bind = None
+        self._unmap_bind = None
+        self._born = time.time()
+
+        wrap = tk.Frame(self, bg=BORDER)
+        wrap.pack(fill="both", expand=True)
+        inner = tk.Frame(wrap, bg=CARD)
+        inner.pack(fill="both", expand=True, padx=1, pady=1)
+
+        bar = tk.Frame(inner, bg=CARD, height=40)
+        bar.pack(fill="x")
+        bar.pack_propagate(False)
+        tk.Label(bar, text=title, bg=CARD, fg=FG,
+                 font=("Microsoft YaHei UI", 10, "bold"), anchor="w").pack(side="left", padx=(14, 0))
+        close = tk.Label(bar, text="✕", bg=CARD, fg="#7f8ca3",
+                         font=("Microsoft YaHei UI", 10), cursor="hand2", padx=12)
+        close.pack(side="right", fill="y")
+        close.bind("<Button-1>", lambda e: self._cancel())
+        close.bind("<Enter>", lambda e: close.configure(fg=BADC))
+        close.bind("<Leave>", lambda e: close.configure(fg="#7f8ca3"))
+        bar.bind("<Button-1>", self._start_drag)
+        bar.bind("<B1-Motion>", self._move_drag)
+        tk.Frame(inner, bg=BORDER, height=1).pack(fill="x")
+
+        body = tk.Frame(inner, bg=CARD)
+        body.pack(fill="both", expand=True, padx=18, pady=(14, 8))
+        tk.Label(body, text=prompt, bg=CARD, fg="#c8d2e4", justify="left", anchor="w",
+                 font=("Microsoft YaHei UI", 9), wraplength=width - 44).pack(fill="x")
+        ebox = tk.Frame(body, bg="#2a3548", padx=1, pady=1)
+        ebox.pack(fill="x", pady=(10, 0))
+        self.entry = tk.Entry(ebox, bg="#151b26", fg=FG, insertbackground=FG,
+                              relief="flat", bd=0, font=("Microsoft YaHei UI", 10),
+                              selectbackground="#2b4f7a", selectforeground="#ffffff")
+        self.entry.pack(fill="x", ipady=6, padx=1)
+        self.entry.insert(0, str(initialvalue))
+        self.entry.select_range(0, "end")
+        self.err = tk.Label(body, text="", bg=CARD, fg=BADC,
+                            font=("Microsoft YaHei UI", 8), anchor="w")
+        self.err.pack(fill="x", pady=(5, 0))
+
+        foot = tk.Frame(inner, bg=CARD)
+        foot.pack(fill="x", padx=18, pady=(2, 14))
+        Btn(foot, T("确定"), self._ok, kind="primary", height=32, pad=22,
+            parent_bg=CARD).pack(side="right")
+        Btn(foot, T("取消"), self._cancel, kind="secondary", height=32, pad=18,
+            parent_bg=CARD).pack(side="right", padx=(0, 8))
+
+        self.bind("<Return>", lambda e: self._ok())
+        self.bind("<Escape>", lambda e: self._cancel())
+        self.bind("<FocusOut>", self._on_focus_out)
+        self.update_idletasks()
+        self._dw = width
+        self._dh = self.winfo_reqheight()
+        self._place()
+
+        self.deiconify()
+        self.lift()
+        try:
+            self.attributes("-topmost", True)
+            self.after(250, self._drop_topmost)
+        except Exception:
+            pass
+        self.after(50, self._focus_entry)
+        self.after(350, self._poll_focus)
+        try:
+            self._cfg_bind = parent.bind("<Configure>", self._on_parent_cfg, add="+")
+            self._unmap_bind = parent.bind("<Unmap>", self._on_parent_unmap, add="+")
+        except Exception:
+            pass
+
+    def _place(self):
+        try:
+            self.update_idletasks()
+            pw, ph = self._parent.winfo_width(), self._parent.winfo_height()
+            px, py = self._parent.winfo_rootx(), self._parent.winfo_rooty()
+            x = px + max(0, (pw - self._dw) // 2)
+            y = py + max(0, (ph - self._dh) // 3)
+            self.geometry("%dx%d+%d+%d" % (self._dw, self._dh, max(0, x), max(0, y)))
+        except Exception:
+            pass
+
+    def _drop_topmost(self):
+        try:
+            if self.winfo_exists():
+                self.attributes("-topmost", False)
+                self.lift()
+        except Exception:
+            pass
+
+    def _focus_entry(self):
+        try:
+            if self.winfo_exists():
+                self.entry.focus_force()
+                self.entry.select_range(0, "end")
+                self.entry.icursor("end")
+        except Exception:
+            pass
+
+    def _start_drag(self, e):
+        self._drag = (e.x_root - self.winfo_x(), e.y_root - self.winfo_y())
+
+    def _move_drag(self, e):
+        if self._drag:
+            try:
+                self.geometry("+%d+%d" % (e.x_root - self._drag[0], e.y_root - self._drag[1]))
+            except Exception:
+                pass
+
+    def _on_parent_cfg(self, e=None):
+        if e is not None and e.widget is not self._parent:
+            return
+        if not self._closed:
+            self._place()
+
+    def _on_parent_unmap(self, e=None):
+        if e is not None and e.widget is not self._parent:
+            return
+        self._cancel()
+
+    def _is_descendant(self, w):
+        while w is not None:
+            if w is self:
+                return True
+            w = getattr(w, "master", None)
+        return False
+
+    def _on_focus_out(self, e=None):
+        self.after(80, self._check_focus)
+
+    def _poll_focus(self):
+        if self._closed or not self.winfo_exists():
+            return
+        if time.time() - self._born > 0.45:
+            self._check_focus()
+            if self._closed:
+                return
+        self.after(150, self._poll_focus)
+
+    def _check_focus(self):
+        if self._closed or not self.winfo_exists():
+            return
+        try:
+            fw = self.focus_get()
+        except Exception:
+            fw = None
+        if fw is None:
+            if time.time() - self._born > 0.45:
+                self._cancel()
+            return
+        if not self._is_descendant(fw):
+            self._cancel()
+
+    def _ok(self):
+        raw = self.entry.get().strip()
+        if self._numeric:
+            try:
+                val = float(raw)
+            except Exception:
+                self.err.configure(text=T("请输入有效数字"))
+                return
+            if (self._min is not None and val < self._min) or (self._max is not None and val > self._max):
+                self.err.configure(text=T("请输入 0.1 到 5 之间的数字"))
+                return
+            self.result = val
+        else:
+            self.result = raw
+        self._close()
+
+    def _cancel(self):
+        self.result = None
+        self._close()
+
+    def _close(self):
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            if self._cfg_bind:
+                self._parent.unbind("<Configure>", self._cfg_bind)
+            if self._unmap_bind:
+                self._parent.unbind("<Unmap>", self._unmap_bind)
+        except Exception:
+            pass
+        try:
+            self.destroy()
+        except Exception:
+            pass
+
+
+def ask_input(parent, title, prompt, initialvalue="", numeric=False,
+              minvalue=None, maxvalue=None):
+    dlg = InputDialog(parent, title, prompt, initialvalue, numeric, minvalue, maxvalue)
+    try:
+        parent.wait_window(dlg)
+    except Exception:
+        pass
+    return dlg.result
+
+
 class _MsgBox:
     """假 messagebox，签名和 tkinter.messagebox 一致，内部走深色对话框"""
     root = None
@@ -431,7 +687,7 @@ class _MsgBox:
 
     def askyesno(self, title, message, **kw):
         r = DarkDialog.run(self._r(), T(title or "确认"), T(message), "ask",
-                           ((T("取消"), False), (T("确定"), True)))
+                           ((T("否"), False), (T("是"), True)))
         return bool(r)
 
     def askokcancel(self, title, message, **kw):
@@ -625,3 +881,493 @@ def dark_titlebar(win):
         return ok
     except Exception:
         return False
+
+
+class Dropdown(tk.Frame):
+    """现代深色下拉框：自绘圆角按钮 + 圆角浮层，替代原生 Combobox 的白底菜单"""
+
+    def __init__(self, master, values, variable, on_select=None, parent_bg=BG,
+                 width=None, height=30, font=None):
+        super().__init__(master, bg=parent_bg)
+        self.values = list(values)
+        self.variable = variable
+        self.on_select = on_select
+        self._parent_bg = parent_bg
+        self._font = font or ("Microsoft YaHei UI", 9)
+        self._f = tkfont.Font(family=self._font[0], size=self._font[1])
+        base_w = max([self._f.measure(v) for v in self.values + [variable.get()]] or [60])
+        self._width = width or max(118, base_w + 62)
+        self._height = height
+        self._btn = Btn(self, "", self.toggle, kind="secondary", width=self._width,
+                        height=height, pad=10, parent_bg=parent_bg)
+        self._btn.pack()
+        self._refresh_btn()
+        self._top = None
+        self._cfg_bind = None
+        self._last_focus_out = 0.0
+        self._monitor_after = None
+        try:
+            self._toplevel = self.winfo_toplevel()
+            self._toplevel.bind("<Button-1>", self._root_click, add="+")
+            self._toplevel.bind("<Unmap>", self._on_parent_unmap, add="+")
+        except Exception:
+            self._toplevel = None
+
+    def _refresh_btn(self):
+        self._btn.set_text(self.variable.get() + "  ▾", width=self._width)
+
+    def toggle(self):
+        # 若刚才因为菜单失焦被关掉（点击同一个按钮时），这一次点击应是收起而不是重新打开
+        if time.time() - getattr(self, "_last_focus_out", 0) < 0.32:
+            self._last_focus_out = 0
+            return
+        if self._top is not None and self._top.winfo_exists():
+            self.close()
+        else:
+            self.open()
+
+    def _place_popup(self):
+        """把下拉浮层贴在按钮下方（主窗口移动/缩放时也重新算坐标）"""
+        if self._top is None:
+            return
+        try:
+            if not self._top.winfo_exists():
+                return
+            self._btn.update_idletasks()
+            w, h = self._dw, self._h
+            x = self._btn.winfo_rootx()
+            y = self._btn.winfo_rooty() + self._btn.winfo_height() + 4
+            sw = self._top.winfo_screenwidth()
+            sh = self._top.winfo_screenheight()
+            if x + w > sw - 8:
+                x = sw - w - 8
+            if y + h > sh - 8:
+                y = self.winfo_rooty() - h - 4
+            self._top.geometry("%dx%d+%d+%d" % (w, h, x, y))
+        except Exception:
+            pass
+
+    def _on_parent_configure(self, _e=None):
+        if self._top is None:
+            return
+        try:
+            if self._toplevel is not None and (self._toplevel.state() == "iconic" or not self._toplevel.winfo_viewable()):
+                self.close()
+                return
+        except Exception:
+            pass
+        self._place_popup()
+
+    def _on_parent_unmap(self, _e=None):
+        self.close()
+
+    def close(self):
+        if self._monitor_after is not None and self._toplevel is not None:
+            try:
+                self._toplevel.after_cancel(self._monitor_after)
+            except Exception:
+                pass
+            self._monitor_after = None
+        if self._cfg_bind is not None and self._toplevel is not None:
+            try:
+                self._toplevel.unbind("<Configure>", self._cfg_bind)
+            except Exception:
+                pass
+            self._cfg_bind = None
+        try:
+            if self._top is not None and self._top.winfo_exists():
+                self._top.destroy()
+        except Exception:
+            pass
+        self._top = None
+
+    def open(self):
+        self.close()
+        w = max(self._width, max([self._f.measure(v) for v in self.values] or [60]) + 78, 150)
+        ih = 34
+        pad = 6
+        h = len(self.values) * ih + pad * 2
+        top = tk.Toplevel(self.winfo_toplevel())
+        self._top = top
+        top.overrideredirect(True)
+        top.attributes("-topmost", True)
+        try:
+            top.wm_attributes("-transparentcolor", "#010203")
+            cv_bg = "#010203"
+        except Exception:
+            cv_bg = BG
+        cv = tk.Canvas(top, width=w, height=h, bg=cv_bg, highlightthickness=0, bd=0, cursor="hand2")
+        cv.pack()
+        self._cv = cv
+        self._dw = w
+        self._h = h
+        self._pad = pad
+        self._ih = ih
+        self._hover = -1
+        self._draw()
+        # 用按钮自身的屏幕坐标定位；Frame 有时还没完成尺寸计算会返回 (0,0)
+        self._place_popup()
+        cv.bind("<Motion>", self._on_motion)
+        cv.bind("<Leave>", lambda e: self._on_motion(None))
+        cv.bind("<Button-1>", self._on_click)
+        top.bind("<Escape>", lambda e: self.close())
+        if self._close_on_focus:
+            top.bind("<FocusOut>", self._on_focus_out)
+        try:
+            top.after(10, top.focus_force)
+        except Exception:
+            pass
+        if self._toplevel is not None:
+            self._cfg_bind = self._toplevel.bind("<Configure>", self._on_parent_configure, add="+")
+            self._monitor_after = self._toplevel.after(30, self._watch_outside)
+
+    def _watch_outside(self):
+        self._monitor_after = None
+        if self._top is None or not self._top.winfo_exists():
+            return
+        try:
+            u = ctypes.windll.user32
+            if u.GetAsyncKeyState(0x01) & 0x8000:
+                px, py = self.winfo_pointerxy()
+                tw, th = self._top.winfo_width(), self._top.winfo_height()
+                tx, ty = self._top.winfo_rootx(), self._top.winfo_rooty()
+                in_popup = tx <= px < tx + tw and ty <= py < ty + th
+                ml, mt, mr, mb = _outer_rect(self._toplevel)
+                in_main = ml <= px <= mr and mt <= py <= mb
+                if not in_popup and not in_main:
+                    self._last_focus_out = time.time()
+                    self.close()
+                    return
+            if self._top is not None and self._top.winfo_exists():
+                self._monitor_after = self._toplevel.after(30, self._watch_outside)
+        except Exception:
+            pass
+
+    def _on_focus_out(self, _e=None):
+        self._last_focus_out = time.time()
+        self.close()
+
+    def _root_click(self, e):
+        if self._top is None:
+            return
+        if e.widget is self._btn:
+            return
+        self.close()
+
+    def _draw(self):
+        cv = self._cv
+        w, h, pad, ih = self._dw, self._h, self._pad, self._ih
+        cv.delete("all")
+        bg = smooth_bg(w, h, 12, fill="#151b26", outline="#2f3b4d", lw=1)
+        if bg is not None:
+            self._bg_img = ImageTk.PhotoImage(bg)
+            cv.create_image(0, 0, image=self._bg_img, anchor="nw")
+        else:
+            round_rect(cv, 1, 1, w - 1, h - 1, 12, fill="#151b26", outline="#2f3b4d", width=1)
+        for i, label in enumerate(self.values):
+            y0 = pad + i * ih
+            selected = (label == self.variable.get())
+            if selected or i == self._hover:
+                fill = "#1d2f47" if selected else "#223246"
+                row = smooth_bg(w - 12, ih - 4, 7, fill=fill)
+                if row is not None:
+                    img = ImageTk.PhotoImage(row)
+                    cv.create_image(6, y0 + 2, image=img, anchor="nw")
+                    # keep reference
+                    if not hasattr(self, "_row_imgs"):
+                        self._row_imgs = []
+                    self._row_imgs.append(img)
+                else:
+                    round_rect(cv, 6, y0 + 2, w - 6, y0 + ih - 2, 7, fill=fill, outline="")
+            cv.create_text(14, y0 + ih / 2, text=label, anchor="w",
+                           fill=(ACCENT_HI if selected else FG), font=self._f)
+            if selected:
+                cv.create_text(w - 16, y0 + ih / 2, text="✓", anchor="e",
+                               fill=ACCENT_HI, font=("Segoe UI Symbol", 10, "bold"))
+
+    def _on_motion(self, e):
+        if e is None or e.y < self._pad:
+            idx = -1
+        else:
+            idx = int((e.y - self._pad) // self._ih)
+        if idx < 0 or idx >= len(self.values):
+            idx = -1
+        if idx != self._hover:
+            self._hover = idx
+            self._row_imgs = []
+            self._draw()
+
+    def _on_click(self, e):
+        idx = int((e.y - self._pad) // self._ih)
+        if 0 <= idx < len(self.values):
+            label = self.values[idx]
+            self.variable.set(label)
+            self._refresh_btn()
+            self.close()
+            if self.on_select:
+                try:
+                    self.on_select(label)
+                except Exception:
+                    pass
+
+
+class ContextMenu:
+    """深色右键菜单（和 Dropdown 同款圆角浮层，替代原生 tk.Menu 的白色菜单）"""
+
+    def __init__(self, root, items, close_on_focus=True):
+        self.root = root
+        self.items = list(items)   # [(label, callback), None, ...]
+        self._close_on_focus = close_on_focus
+        self._top = None
+        self._cv = None
+        self._bind = None
+        self._unmap_bind = None
+        self._cfg_bind = None
+        self._anchor = None
+        self._last_dismiss = 0.0
+        self._monitor_after = None
+        self._w = 200
+        self._ih = 34
+        self._sep = 9
+        self._rows = []
+        self._hover = -1
+        self._font = tkfont.Font(family="Microsoft YaHei UI", size=9)
+        self._row_bg = None
+
+    def popup(self, x, y):
+        self.close()
+        # 计算尺寸
+        w = 190
+        for it in self.items:
+            if it:
+                lbl = it[0]
+                pad = 55
+                if lbl.startswith("✓ ") or lbl.startswith("√ "):
+                    lbl = lbl[2:]; pad = 72
+                elif lbl.startswith("    "):
+                    lbl = lbl[4:]; pad = 72
+                w = max(w, self._font.measure(lbl) + pad)
+        h = 0
+        rows = []
+        for idx, it in enumerate(self.items):
+            if it is None:
+                rows.append((idx, None, h, self._sep))
+                h += self._sep
+            else:
+                rows.append((idx, it, h, self._ih))
+                h += self._ih
+        h += 12
+        top = tk.Toplevel(self.root)
+        self._top = top
+        top.overrideredirect(True)
+        top.attributes("-topmost", True)
+        try:
+            top.wm_attributes("-transparentcolor", "#010203")
+            bg = "#010203"
+        except Exception:
+            bg = BG
+        cv = tk.Canvas(top, width=w, height=h, bg=bg, highlightthickness=0, bd=0, cursor="hand2")
+        cv.pack()
+        self._cv = cv
+        self._w = w
+        self._h = h
+        self._rows = rows
+        self._hover = -1
+        self._draw()
+        # 记录相对主窗口的锚点，主窗口移动/缩放时菜单跟着走
+        self._anchor = (x - self.root.winfo_rootx(), y - self.root.winfo_rooty())
+        self._place()
+        cv.bind("<Motion>", self._on_motion)
+        cv.bind("<Leave>", lambda e: self._on_motion(None))
+        cv.bind("<Button-1>", self._on_click)
+        top.bind("<Escape>", lambda e: self.close())
+        top.bind("<FocusOut>", self._on_focus_out)
+        try:
+            self._bind = self.root.bind("<Button-1>", self._on_root_click, add="+")
+            self._unmap_bind = self.root.bind("<Unmap>", lambda e: self.close(), add="+")
+            self._cfg_bind = self.root.bind("<Configure>", self._on_parent_configure, add="+")
+        except Exception:
+            self._bind = self._unmap_bind = self._cfg_bind = None
+        try:
+            top.after(10, top.focus_force)
+        except Exception:
+            pass
+        try:
+            self._monitor_after = self.root.after(30, self._watch_outside)
+        except Exception:
+            self._monitor_after = None
+
+    def _watch_outside(self):
+        self._monitor_after = None
+        if self._top is None or not self._top.winfo_exists():
+            return
+        try:
+            u = ctypes.windll.user32
+            if u.GetAsyncKeyState(0x01) & 0x8000:
+                px, py = self.root.winfo_pointerxy()
+                tw, th = self._top.winfo_width(), self._top.winfo_height()
+                tx, ty = self._top.winfo_rootx(), self._top.winfo_rooty()
+                in_popup = tx <= px < tx + tw and ty <= py < ty + th
+                ml, mt, mr, mb = _outer_rect(self.root)
+                in_main = ml <= px <= mr and mt <= py <= mb
+                if not in_popup and not in_main:
+                    self._last_dismiss = time.time()
+                    self.close()
+                    return
+            if self._top is not None and self._top.winfo_exists():
+                self._monitor_after = self.root.after(30, self._watch_outside)
+        except Exception:
+            pass
+
+    def _place(self):
+        if self._top is None or self._anchor is None:
+            return
+        try:
+            if not self._top.winfo_exists():
+                return
+            w, h = self._w, self._h
+            x = self.root.winfo_rootx() + self._anchor[0]
+            y = self.root.winfo_rooty() + self._anchor[1]
+            sw = self._top.winfo_screenwidth(); sh = self._top.winfo_screenheight()
+            if x + w > sw - 8: x = sw - w - 8
+            if y + h > sh - 8: y = sh - h - 8
+            if x < 8: x = 8
+            if y < 8: y = 8
+            self._top.geometry("%dx%d+%d+%d" % (w, h, x, y))
+        except Exception:
+            pass
+
+    def _on_parent_configure(self, _e=None):
+        self._place()
+
+    def _on_focus_out(self, _e=None):
+        self._last_dismiss = time.time()
+        self.close()
+
+    def close(self):
+        if self._monitor_after is not None:
+            try:
+                self.root.after_cancel(self._monitor_after)
+            except Exception:
+                pass
+            self._monitor_after = None
+        if self._bind is not None:
+            try:
+                self.root.unbind("<Button-1>", self._bind)
+            except Exception:
+                pass
+            self._bind = None
+        if self._unmap_bind is not None:
+            try:
+                self.root.unbind("<Unmap>", self._unmap_bind)
+            except Exception:
+                pass
+            self._unmap_bind = None
+        if self._cfg_bind is not None:
+            try:
+                self.root.unbind("<Configure>", self._cfg_bind)
+            except Exception:
+                pass
+            self._cfg_bind = None
+        try:
+            if self._top is not None and self._top.winfo_exists():
+                self._top.destroy()
+        except Exception:
+            pass
+        self._top = None
+        self._anchor = None
+
+    def _on_root_click(self, _e=None):
+        # 点击是发给主窗口的，不是菜单浮层；直接关闭并记住时间，供“再点一次按钮=收起”
+        self._last_dismiss = time.time()
+        self.close()
+
+    def _draw(self):
+        cv = self._cv
+        if cv is None: return
+        w, h = self._w, self._h
+        cv.delete("all")
+        bg = smooth_bg(w, h, 11, fill="#151b26", outline="#2f3b4d", lw=1)
+        if bg is not None:
+            self._bg_img = ImageTk.PhotoImage(bg)
+            cv.create_image(0, 0, image=self._bg_img, anchor="nw")
+        else:
+            round_rect(cv, 1, 1, w - 1, h - 1, 11, fill="#151b26", outline="#2f3b4d", width=1)
+        self._row_imgs = []
+        for idx, it, y0, rh in self._rows:
+            if it is None:
+                cv.create_line(10, y0 + rh // 2, w - 10, y0 + rh // 2, fill="#2b3646")
+                continue
+            y = y0 + 6
+            iy = y - 6 + self._ih
+            hot = (idx == self._hover)
+            if hot:
+                row = smooth_bg(w - 12, self._ih - 4, 7, fill="#223246")
+                if row is not None:
+                    img = ImageTk.PhotoImage(row)
+                    self._row_imgs.append(img)
+                    cv.create_image(6, y, image=img, anchor="nw")
+                else:
+                    round_rect(cv, 6, y, w - 6, y + self._ih - 4, 7, fill="#223246", outline="")
+            raw = it[0]
+            checked = raw.startswith("✓ ") or raw.startswith("√ ")
+            checkable = checked or raw.startswith("    ")
+            if checked:
+                text = raw[2:]
+            elif checkable:
+                text = raw[4:]
+            else:
+                text = raw
+            tx = 18
+            if checkable:
+                cy = y0 + self._ih // 2
+                tx = 38
+                placed = False
+                if _HAS_PIL:
+                    try:
+                        box = _pil_box("check", bool(checked), 16)
+                        img = ImageTk.PhotoImage(box)
+                        self._row_imgs.append(img)
+                        cv.create_image(12, cy - 8, image=img, anchor="nw")
+                        placed = True
+                    except Exception:
+                        placed = False
+                if not placed:
+                    if checked:
+                        round_rect(cv, 11, cy - 7, 27, cy + 7, 4,
+                                   fill=ACCENT, outline=ACCENT, width=1)
+                        cv.create_line(15, cy, 18.5, cy + 3.5, 24, cy - 4,
+                                       fill="#08111f", width=2,
+                                       capstyle="round", joinstyle="round")
+                    else:
+                        round_rect(cv, 11, cy - 7, 27, cy + 7, 4,
+                                   fill="", outline="#3b4658", width=1)
+            cv.create_text(tx, y0 + self._ih // 2, text=text, anchor="w",
+                           fill=(ACCENT_HI if hot else FG), font=self._font)
+
+    def _hit(self, y):
+        for idx, it, y0, rh in self._rows:
+            if y0 <= y < y0 + rh:
+                return idx if it is not None else -1
+        return -1
+
+    def _on_motion(self, e):
+        if e is None:
+            idx = -1
+        else:
+            idx = self._hit(e.y)
+        if idx != self._hover:
+            self._hover = idx
+            self._draw()
+
+    def _on_click(self, e):
+        idx = self._hit(e.y)
+        if idx < 0:
+            return
+        it = self.items[idx]
+        self.close()
+        if it and it[1]:
+            try:
+                it[1]()
+            except Exception:
+                pass

@@ -18,7 +18,7 @@ import tkinter as tk
 
 APP = "Cloudisle"
 APP_CN = "云屿加速器"
-VER = "1.4.16"
+VER = "1.9.13"
 
 # ---------------------------------------------------------------- 多语言
 _LANG = "zh_CN"
@@ -175,7 +175,13 @@ def log(msg):
 
 def res(name):
     base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
-    return os.path.join(base, name)
+    p = os.path.join(base, name)
+    if os.path.exists(p):
+        return p
+    pa = os.path.join(base, "assets", name)
+    if os.path.exists(pa):
+        return pa
+    return p
 
 
 def default_dir():
@@ -1327,7 +1333,8 @@ def main():
             old_pid = 0
         if old_pid:
             wait_pid_exit(old_pid, 30)
-    if "--uninstall" in argv:
+    exe_name = os.path.basename(sys.argv[0]).lower()
+    if ("--uninstall" in argv) or ("uninstaller" in exe_name) or exe_name == "uninstall.exe":
         do_uninstall()
         return
     if "--dir" in argv:
